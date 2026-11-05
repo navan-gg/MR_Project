@@ -1,0 +1,9 @@
+data/
+.venv/
+*.bag
+*.zip
+__pycache__/
+*.aux
+*.log
+*.out
+papers/

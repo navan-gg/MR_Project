@@ -1,0 +1,7 @@
+numpy
+scipy
+opencv-python>=4.8
+matplotlib
+pandas
+tqdm
+pyrealsense2

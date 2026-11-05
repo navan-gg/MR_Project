@@ -1,0 +1,259 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[margin=0.85in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=1pt,topsep=2pt}
+\setlength{\parskip}{2pt}
+\captionsetup{font=small,labelfont=bf}
+\setlength{\emergencystretch}{1.5em}
+
+\title{\vspace{-2.2em}\textbf{Moving Object Detection from Epipolar Violations}\\[3pt]
+\large Mobile Robotics: Mid-Project Report}
+\author{Navanshu Gupta (2024102072) \quad\quad Satvik Shrivastava (2024102029)\\ Team Mold Oonk}
+\date{\vspace{-1.2em}}
+
+\begin{document}
+\maketitle
+
+\section{Refined Problem Statement}
+
+We track sparse feature points through a monocular image sequence from a calibrated camera and want to label every tracked point at frame $t$ as \emph{static}, \emph{moving} (it belongs to an object that moves in the world) or \emph{mismatch} (the track itself is wrong). The test we start from is the epipolar constraint: if $F_{t,t+\Delta}$ is estimated from the static majority, a static point must satisfy $\mathbf{x}_{t+\Delta}^\top F \mathbf{x}_t = 0$ up to noise, which we measure with the Sampson distance
+\begin{equation}
+d_S = \frac{(\mathbf{x}_{t+\Delta}^\top F \mathbf{x}_t)^2}{(F\mathbf{x}_t)_1^2 + (F\mathbf{x}_t)_2^2 + (F^\top\mathbf{x}_{t+\Delta})_1^2 + (F^\top\mathbf{x}_{t+\Delta})_2^2}.
+\label{eq:sampson}
+\end{equation}
+A violation says that a point is either moving or mismatched, and the test is blind to anything that moves inside its own epipolar plane. For a camera driving forward the epipole sits at the focus of expansion, so this blind set contains exactly the vehicle ahead of us in our lane. If such a point at depth $Z$ moves with speed $v_o$ while the camera moves with $v_c$ (pure forward translation), triangulating it as if it were static gives
+\begin{equation}
+\frac{1}{\hat Z} = \frac{1}{Z}\Bigl(1 - \frac{v_o}{v_c}\Bigr),
+\label{eq:depth}
+\end{equation}
+so a measured depth $Z$ (stereo on KITTI, the D455 depth stream later) can expose it. Since the proposal, the problem has become more specific in four ways:
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Questions.} (Q1) How good is the plain epipolar test on KITTI, and how does it change with the threshold, the number of frames and the ego speed? (Q2) Can temporal persistence and spatial grouping tell movers from mismatches? (Q3) How much of the lead vehicle does the epipolar test miss, and how much does the depth test recover, as a function of $v_o/v_c$? (Q4) When does a three-view (trifocal) test add anything?
+  \item \textbf{Ground truth.} The speed distribution of labelled KITTI objects (Section~\ref{sec:gt}) made us split ``static'' ($<0.5$\,m/s) from ``moving'' ($>0.75$\,m/s) and ignore the band in between, instead of a single threshold.
+  \item \textbf{Mismatch labels without LiDAR.} We label mismatches with an $F$ built from the GPS/IMU (OXTS) poses rather than from LiDAR, which avoids a 37\,GB download. We found this $F$ to be less accurate than expected, so it is only used in frames where it fits the static scene (Section~\ref{sec:results}).
+  \item \textbf{Hardware.} The handheld D455 recordings are moved to after the mid-term; this report covers the baseline and the theory on KITTI and in simulation.
+\end{enumerate}
+
+\section{Literature Review}
+
+\paragraph{Two-view geometry and robust estimation.}
+Hartley and Zisserman~\cite{hartley2004mvg} develop the fundamental matrix (Ch.~9), its computation and the Sampson approximation to geometric error (Ch.~11, originally from Sampson~\cite{sampson1982fitting}), and the trifocal tensor and point transfer (Ch.~15). Hartley's normalisation~\cite{hartley1997defense} makes the linear eight-point algorithm competitive, and robust estimation goes back to RANSAC~\cite{fischler1981ransac}. Torr and Murray~\cite{torr1997robust} compared robust estimators for $F$, and Torr's GRIC~\cite{torr1997gric} chooses between $F$ and a homography, which matters when the camera stops or only rotates. MAGSAC++~\cite{barath2020magsac} marginalises over the noise scale and needs little threshold tuning; we use its OpenCV implementation. All of these treat independently moving points as outliers to be discarded; our interest is in the outliers themselves.
+
+\paragraph{Geometric detection of independent motion.}
+Irani and Anandan~\cite{irani1998unified} gave the classic plane-plus-parallax treatment of moving object detection and introduced a parallax-based rigidity constraint over three frames for motions that two frames cannot resolve. Kundu et al.~\cite{kundu2009moving}, the closest work to ours, combine an epipolar test with a ``flow-vector bound'' on how far a static point can move along its epipolar line given the robot's odometry and an assumed depth range, which handles part of the degenerate case on an indoor robot. Dey et al.~\cite{dey2012detection} extend the epipolar test over several frames with a multi-frame monocular constraint. Torr~\cite{torr1998geometric} and Vidal et al.~\cite{vidal2006multibody} segment a scene into several rigid motions by model selection and multibody factorisation, and Sabzevari and Scaramuzza~\cite{sabzevari2016multibody} adapt multibody SfM to a vehicle-mounted camera using vehicle kinematics. These methods segment the whole scene, whereas we want a per-point decision that can run online.
+
+\paragraph{Motion versus stereo depth.}
+Comparing depth from stereo with depth implied by motion is an old idea: Argyros et al.~\cite{argyros1998robust} detect independent 3D motion with a robust (LMedS) regression between the two depth functions of a binocular observer. Lenz et al.~\cite{lenz2011sparse} segment sparse stereo scene flow from a car into moving objects and note that leading vehicles are detected continuously. Fanani et al.~\cite{fanani2018parallel} target exactly our degenerate case, ``parallel-moving'' objects in a monocular car camera, and resolve it by comparing the triangulated depth with a CNN depth estimate. Our depth test follows the same reasoning with measured stereo depth, written in inverse depth so that the matched-speed case (infinite apparent depth) and the pulling-away case (negative depth) are handled by one threshold, and with the explicit prediction of Eq.~\eqref{eq:depth} that we test against data.
+
+\paragraph{Dynamic SLAM and learned motion segmentation.}
+Saputra et al.~\cite{saputra2018visual} survey visual SLAM in dynamic scenes; DynaSLAM~\cite{bescos2018dynaslam} is a typical system that masks semantic classes and uses geometry only as a secondary check. MODNet~\cite{siam2018modnet} and InstanceMotSeg~\cite{mohamed2020instancemotseg} learn moving-object segmentation on KITTI with labels built, as ours are, from 3D boxes and odometry. Bideau and Learned-Miller~\cite{bideau2016moving} model motion segmentation probabilistically from optical-flow angle, and RigidMask~\cite{yang2021rigidmask} segments rigid motions from two frames using learned depth, flow and optical expansion, explicitly discussing epipolar-plane motion. These methods work well but need training data and a GPU, and they do not explain individual decisions. We did not find a study that reports how detection of the lead vehicle depends on its speed relative to the camera, which is the main measurement we add.
+
+\section{Method and Baseline as Implemented}
+\label{sec:method}
+
+\paragraph{Tracking.} Shi--Tomasi corners~\cite{shi1994good} on an $8\times4$ grid (up to 1500 points) tracked with pyramidal Lucas--Kanade~\cite{lucas1981iterative}; a track is dropped when the forward--backward error exceeds 1\,px. New corners are added every frame to keep the density.
+
+\paragraph{Baseline (epipolar test).} For each frame pair we estimate $F$ with MAGSAC++ (1\,px threshold) and refine it on the inliers with the normalised eight-point algorithm. When the median flow is below 0.5\,px the camera is treated as stationary, $F$ is undefined, and we use the transfer error of a MAGSAC++ homography instead. A point is flagged as moving when $d_S > \tau$. The baseline runs end to end on all 21 KITTI training sequences.
+
+\paragraph{Mover/mismatch split.} A wrong track usually jumps once, while a moving point keeps violating the constraint. Over a window of $N$ frames we take the consecutive residuals $d_S^{(t+k,t+k+1)}$, $k=0,\dots,N-2$, and use the 40\% quantile as the score, so at least 60\% of the pairs have to exceed $\tau$. Candidates in the same frame are then linked when they are within 30\,px of each other and their flow vectors differ by less than 2\,px; connected groups with fewer than three tracks are labelled mismatches.
+
+\paragraph{Depth-consistency test (car in front).} From $F$ we recover $R$ and a unit translation $\mathbf{t}$ and solve, per point, for the inverse depth $\rho$ in $\mathbf{x}_{t+\Delta} \simeq K(RK^{-1}\tilde{\mathbf{x}}_t + \rho\,\mathbf{t})$. This is linear in $\rho$, stays finite for points at infinity and is negative for points that would have to lie behind the camera. Its scale $s$ (the metric baseline) is the median of $\rho_i Z^s_i$ over static inliers with stereo depth $Z^s_i < 40$\,m. A point is flagged when
+\begin{equation}
+|z_i| = \frac{|\rho_i/s - 1/Z^s_i|}{\sqrt{(\sigma_{\rho,i}/s)^2 + (\sigma_d/fb)^2}} > \kappa,
+\label{eq:z}
+\end{equation}
+where $\sigma_{\rho,i}$ follows from the least-squares fit with 0.5\,px tracking noise and $\sigma_d/fb$ is the (depth-independent) stereo error in inverse depth for 0.5\,px disparity noise. On KITTI, $Z^s$ comes from OpenCV's SGBM~\cite{hirschmuller2008sgm}. We use the pair $(t, t+4)$ for this test, since a longer baseline gives more parallax.
+
+\section{Ground Truth and Evaluation Protocol}
+\label{sec:gt}
+
+\paragraph{Labels.} Each labelled object is moved into the world frame with the OXTS poses, and its velocity is a line fit over $\pm3$ frames. Over all 21 sequences, parked cars cluster below 0.5\,m/s and moving cars above 1\,m/s, with pedestrians at 1--2\,m/s (Appendix, Table~\ref{tab:speeds}), so we use the two thresholds above. A tracked point is \emph{moving} if it lies in the 2D box of a moving object and its stereo depth puts it inside the 3D box (with a margin that grows with the stereo error); points in such a box without valid depth, in \texttt{DontCare} regions or on objects in the ambiguous speed band are ignored, and everything else is static. A static point is a \emph{mismatch} if its Sampson distance under the OXTS-based $F$ exceeds 4\,px$^2$ (2\,px), but only in frames where that $F$ fits the static points well (median below 0.05\,px$^2$).
+
+\paragraph{Lead vehicle.} A moving car, van or truck less than 2\,m to the side, 0--40\,m ahead and heading within $20^\circ$ of the camera axis. Its speed ratio $v_o/v_c$ uses the component of its world velocity along the ego direction of travel, for ego speeds above 1\,m/s.
+
+\paragraph{Protocol.} We use the 21 training sequences of KITTI tracking~\cite{geiger2013vision}. All methods are scored on the same points: tracks that survive five frames, excluding ignored points. Thresholds ($\tau$, and $\kappa$ for the depth test) are chosen for the best F1 on sequences 0--9 and all numbers are reported on the held-out sequences 10--20. We report point-level precision, recall, F1 and average precision (AP, over $\tau$), and for the lead vehicle the point recall and the fraction of lead object-frames with at least 25\% of their points flagged.
+
+\section{Progress and Results}
+\label{sec:results}
+
+\paragraph{What is done.} Against the mid-term deliverables in the proposal: KITTI loading and ground-truth labelling (done, all 21 training sequences); the two-view detector with tracking, robust $F$, Sampson scoring and the mover/mismatch split (done); initial precision--recall results including the lead vehicle (done, below). The D455 recordings were moved to after the mid-term. Two items planned for the final are already working: the depth-consistency test on KITTI and a simulation of the car-in-front theory. The full pipeline (tracking, three $F$ estimates per frame, SGBM stereo and labelling) runs at about 8 frames/s per CPU core and processes all 8008 frames in a few minutes on 10 cores. The evaluation set has 2.64\,M points on the tuning sequences and 3.34\,M on the test sequences, 6.8\% of them moving.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.86\linewidth]{results/qual_seq5.png}
+\caption{Sequence 0005, frame 120 (ego speed 17\,m/s). Top: Sampson distance for frames $t\to t{+}1$ (green: consistent with a static world, red: violation). The car ahead (magenta box) travels at almost our speed and is entirely green: it passes the epipolar test. Bottom: depth-consistency score $|z|$ (Eq.~\ref{eq:z}) for $t\to t{+}4$; the same car is flagged. Remaining false alarms sit on low-texture road and thin structures where stereo fails.}
+\label{fig:qual}
+\end{figure}
+
+\begin{table}[t]
+\centering
+\small
+\caption{Test sequences 10--20, thresholds tuned on 0--9. ``Mism.'' is the fraction of true mismatches flagged as moving (lower is better).}
+\label{tab:main}
+\begin{tabular}{lcccccc}
+\toprule
+Method & $\tau$ (px$^2$) & P & R & F1 & AP & Mism. \\
+\midrule
+Epipolar baseline, frames $(t,t{+}1)$ & 1.0 & 0.61 & 0.25 & 0.36 & 0.31 & 0.88 \\
+Epipolar baseline, frames $(t,t{+}2)$ & 4.0 & 0.65 & 0.25 & 0.36 & 0.35 & 0.86 \\
+Epipolar baseline, frames $(t,t{+}4)$ & 20.0 & 0.64 & 0.21 & 0.32 & 0.34 & 0.76 \\
+Persistence, $N=3$ & 0.8 & 0.66 & 0.22 & 0.33 & 0.30 & 0.70 \\
+Persistence, $N=5$ & 0.8 & 0.67 & 0.24 & 0.35 & 0.33 & 0.66 \\
+Persistence, $N=5$ + grouping & 0.3 & 0.66 & 0.26 & 0.37 & 0.32 & 0.47 \\
+Depth test only ($\kappa=6$) + grouping & -- & 0.60 & 0.53 & 0.56 & -- & 0.13 \\
+Persistence + grouping + depth ($\kappa=8$) & 1.0 & 0.66 & \textbf{0.61} & \textbf{0.63} & \textbf{0.48} & 0.51 \\
+\midrule
+Epipolar with $F$ from OXTS poses & 2.5 & 0.51 & 0.21 & 0.30 & 0.25 & -- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth]{results/pr_curves.pdf}\caption{Precision--recall over $\tau$ (dots: tuned operating points).}\end{subfigure}\hfill
+\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth]{results/lead_recall.pdf}\caption{Recall of lead-vehicle points per speed-ratio bin.}\end{subfigure}
+\caption{Test sequences 10--20.}
+\label{fig:pr}
+\end{figure}
+
+\paragraph{Q1: the epipolar baseline.} Table~\ref{tab:main} and Fig.~\ref{fig:pr}a. The F1-optimal threshold on the tuning set came out at $\tau=1.0$\,px$^2$, essentially the $\chi^2_1$ 95\% value $3.84\sigma^2=0.96$ for $\sigma=0.5$\,px, which suggests the noise model is about right. At this threshold the baseline is reasonably precise (0.61) but finds only a quarter of the moving points, and no threshold gives more than about 0.6 recall at useful precision. Larger frame gaps raise AP slightly but not F1. The dependence on ego speed is strong (Appendix, Table~\ref{tab:speedbins}): when the car is stopped the homography test finds 73\% of moving points, but once it drives, recall drops to 5--15\%, because most moving traffic then moves roughly along its epipolar lines.
+
+\paragraph{Q2: movers versus mismatches.} The test sequences contain 10.3\,k labelled mismatches. The baseline flags 88\% of them as moving, and they make up 35\% of its false positives in the frames where mismatches are labelled. Requiring persistence over five frames brings this to 66\%, and grouping brings it to 47\% (23\% of the false positives), at slightly higher F1 (0.37 vs.\ 0.36). The split works for what it was designed for, but it does not address the main weakness, which is recall.
+
+\begin{table}[t]
+\centering
+\small
+\caption{Lead vehicle, test sequences: point recall / fraction of lead object-frames detected ($\geq$25\% of points flagged), per speed ratio $v_o/v_c$. Points (object-frames) per bin: 1.6\,k (126), 18.5\,k (609), 10.5\,k (453), 19.9\,k (352).}
+\label{tab:lead}
+\begin{tabular}{lcccc}
+\toprule
+Method & $v_o/v_c<0.5$ & $0.5$--$0.9$ & $0.9$--$1.1$ & $>1.1$ \\
+\midrule
+Epipolar baseline $(t,t{+}1)$ & 0.00 / 0.00 & 0.00 / 0.00 & 0.14 / 0.21 & 0.08 / 0.09 \\
+Persistence ($N=5$) + grouping & 0.00 / 0.00 & 0.01 / 0.01 & 0.21 / 0.33 & 0.13 / 0.18 \\
+Depth test only + grouping & \textbf{0.37 / 0.33} & \textbf{0.37 / 0.45} & \textbf{0.75 / 0.91} & \textbf{0.67 / 0.86} \\
+Persistence + grouping + depth & 0.15 / 0.18 & 0.24 / 0.29 & 0.66 / 0.85 & 0.51 / 0.70 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Q3: the car in front.} Table~\ref{tab:lead} and Fig.~\ref{fig:pr}b. The epipolar test detects essentially none of the lead vehicle below $v_o/v_c=0.9$ and only 9--33\% of the lead object-frames above it, whichever frame gap or window is used. The depth test alone recovers 37--75\% of lead points and detects 91\% of lead vehicles near matched speed. Its pattern follows Eq.~\eqref{eq:depth}: the gap between apparent and true inverse depth is $(v_o/v_c)/Z$, so slow lead vehicles are the hardest. Combined with the epipolar test it gives the best overall result (F1 0.63, recall 0.61, and at 5--10\,m/s recall rises from 0.05 to 0.48). Its threshold was tuned for overall F1 ($\kappa=8$), which makes it more conservative on the lead vehicle than the depth test alone. The cost is more false alarms on static points (1.9\% of static points vs.\ 0.7\%), mostly where SGBM fails (Fig.~\ref{fig:qual}).
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.78\linewidth]{results/synthetic_depth.pdf}
+\caption{Simulation (KITTI intrinsics, $v_c=10$\,m/s, lead vehicle at 15\,m, 0.5\,px noise, MAGSAC++ $F$). Left: apparent over true inverse depth of the lead vehicle against $v_o/v_c$, with Eq.~\eqref{eq:depth}. Right: its Sampson distance stays at the noise level for every speed ratio, far below the $\chi^2$ threshold.}
+\label{fig:sim}
+\end{figure}
+
+\paragraph{Q3/Q4: theory in simulation.} Before trusting the KITTI numbers we checked the theory in a controlled simulation (Fig.~\ref{fig:sim}). The measured inverse-depth ratio matches $1-v_o/v_c$ to within 0.01 over the whole range, including the matched-speed case (zero) and the pulling-away case (negative), and the lead vehicle's Sampson distance is independent of its speed, so no epipolar threshold can catch it. For the trifocal test we transferred lead points into a third view with the true cameras (Appendix, Fig.~\ref{fig:app}b). The transfer error is at its minimum, the noise level, when the relative velocity is constant, confirming that the three-view test is blind to steady car-following. It grows with relative acceleration, but within realistic braking (below 8\,m/s$^2$, frames 0.2\,s apart) it only rises from 1.0--1.2\,px to at most 1.6\,px. We therefore keep the trifocal test as a secondary cue and rely on depth.
+
+\paragraph{A negative result: GPS/IMU poses are not an upper bound.} We expected the $F$ built from the OXTS poses to be an upper bound. It is not: its median static residual is higher than that of the visual estimate (0.0066 vs.\ 0.0050\,px$^2$), it is clearly off (static median above 0.05\,px$^2$) in frames covering 25\% of the test points, and its AP is lower (0.25 vs.\ 0.31). We now use it only to label mismatches in frames where it fits, and do not report it as a bound.
+
+\section{Remaining Work}
+
+The deliverables for the final submission are kept loose on purpose, since the KITTI results above already changed some priorities.
+\begin{itemize}[leftmargin=*]
+  \item \textbf{Hardware (both).} Record handheld D455 clips on campus (walking scenes, one of us walking ahead of the camera, a few still-camera clips), extract colour and aligned depth, label moving people in CVAT, and run the KITTI-tuned pipeline on them unchanged.
+  \item \textbf{Depth test.} Tune the noise model and the stereo matcher (most remaining false positives are on low-texture road and thin structures), and combine the test over several baselines instead of only $(t,t+4)$.
+  \item \textbf{Trifocal test on real data.} Implement transfer with the three estimated cameras and measure on KITTI whether braking and turning segments give it any real benefit, as the simulation suggests they rarely do.
+  \item \textbf{Baselines and analysis.} Reimplement the flow-vector bound of Kundu et al.~\cite{kundu2009moving}, complete the sweeps over threshold, frames and speed, and write up failure cases.
+  \item \textbf{Stretch.} A learned reference such as RigidMask~\cite{yang2021rigidmask}; using the D455 IMU as a rotation prior.
+\end{itemize}
+
+{\small
+\begin{thebibliography}{99}
+\setlength{\itemsep}{0pt}
+
+\bibitem{hartley2004mvg} R.~Hartley and A.~Zisserman. \emph{Multiple View Geometry in Computer Vision}, 2nd ed. Cambridge University Press, 2004.
+\bibitem{sampson1982fitting} P.~D. Sampson. Fitting conic sections to ``very scattered'' data: An iterative refinement of the Bookstein algorithm. \emph{Computer Graphics and Image Processing}, 18(1):97--108, 1982.
+\bibitem{hartley1997defense} R.~I. Hartley. In defense of the eight-point algorithm. \emph{IEEE TPAMI}, 19(6):580--593, 1997.
+\bibitem{fischler1981ransac} M.~A. Fischler and R.~C. Bolles. Random sample consensus. \emph{Communications of the ACM}, 24(6):381--395, 1981.
+\bibitem{torr1997robust} P.~H.~S. Torr and D.~W. Murray. The development and comparison of robust methods for estimating the fundamental matrix. \emph{IJCV}, 24(3):271--300, 1997.
+\bibitem{torr1997gric} P.~H.~S. Torr. An assessment of information criteria for motion model selection. In \emph{CVPR}, 1997.
+\bibitem{barath2020magsac} D.~Barath, J.~Noskova, M.~Ivashechkin, and J.~Matas. MAGSAC++, a fast, reliable and accurate robust estimator. In \emph{CVPR}, 2020.
+\bibitem{irani1998unified} M.~Irani and P.~Anandan. A unified approach to moving object detection in 2D and 3D scenes. \emph{IEEE TPAMI}, 20(6):577--589, 1998.
+\bibitem{kundu2009moving} A.~Kundu, K.~M. Krishna, and J.~Sivaswamy. Moving object detection by multi-view geometric techniques from a single camera mounted robot. In \emph{IEEE/RSJ IROS}, 2009.
+\bibitem{dey2012detection} S.~Dey, V.~Reilly, I.~Saleemi, and M.~Shah. Detection of independently moving objects in non-planar scenes via multi-frame monocular epipolar constraint. In \emph{ECCV}, 2012.
+\bibitem{torr1998geometric} P.~H.~S. Torr. Geometric motion segmentation and model selection. \emph{Phil. Trans. R. Soc. A}, 356:1321--1340, 1998.
+\bibitem{vidal2006multibody} R.~Vidal, Y.~Ma, S.~Soatto, and S.~Sastry. Two-view multibody structure from motion. \emph{IJCV}, 68(1):7--25, 2006.
+\bibitem{sabzevari2016multibody} R.~Sabzevari and D.~Scaramuzza. Multi-body motion estimation from monocular vehicle-mounted cameras. \emph{IEEE T-RO}, 32(3):638--651, 2016.
+\bibitem{argyros1998robust} A.~A. Argyros, P.~E. Trahanias, and S.~C. Orphanoudakis. Robust regression for the detection of independent 3D motion by a binocular observer. \emph{Real-Time Imaging}, 4:125--141, 1998.
+\bibitem{lenz2011sparse} P.~Lenz, J.~Ziegler, A.~Geiger, and M.~Roser. Sparse scene flow segmentation for moving object detection in urban environments. In \emph{IEEE IV}, 2011.
+\bibitem{fanani2018parallel} N.~Fanani, M.~Ochs, and R.~Mester. Detecting parallel-moving objects in the monocular case employing CNN depth maps. In \emph{ECCV Workshops}, 2018.
+\bibitem{saputra2018visual} M.~R.~U. Saputra, A.~Markham, and N.~Trigoni. Visual SLAM and structure from motion in dynamic environments: A survey. \emph{ACM Computing Surveys}, 51(2), 2018.
+\bibitem{bescos2018dynaslam} B.~Bescos, J.~M. F\'acil, J.~Civera, and J.~Neira. DynaSLAM: Tracking, mapping, and inpainting in dynamic scenes. \emph{IEEE RA-L}, 3(4), 2018.
+\bibitem{siam2018modnet} M.~Siam, H.~Mahgoub, M.~Zahran, S.~Yogamani, M.~Jagersand, and A.~El-Sallab. MODNet: Motion and appearance based moving object detection network for autonomous driving. In \emph{IEEE ITSC}, 2018.
+\bibitem{mohamed2020instancemotseg} E.~Mohamed et al. Monocular instance motion segmentation for autonomous driving: KITTI InstanceMotSeg dataset and multi-task baseline. arXiv:2008.07008, 2020.
+\bibitem{bideau2016moving} P.~Bideau and E.~Learned-Miller. It's moving! A probabilistic model for causal motion segmentation in moving camera videos. In \emph{ECCV}, 2016.
+\bibitem{yang2021rigidmask} G.~Yang and D.~Ramanan. Learning to segment rigid motions from two frames. In \emph{CVPR}, 2021.
+\bibitem{shi1994good} J.~Shi and C.~Tomasi. Good features to track. In \emph{CVPR}, 1994.
+\bibitem{lucas1981iterative} B.~D. Lucas and T.~Kanade. An iterative image registration technique with an application to stereo vision. In \emph{IJCAI}, 1981.
+\bibitem{hirschmuller2008sgm} H.~Hirschm\"uller. Stereo processing by semiglobal matching and mutual information. \emph{IEEE TPAMI}, 30(2):328--341, 2008.
+\bibitem{geiger2013vision} A.~Geiger, P.~Lenz, C.~Stiller, and R.~Urtasun. Vision meets robotics: The KITTI dataset. \emph{IJRR}, 32(11), 2013.
+\end{thebibliography}
+}
+
+\clearpage
+\appendix
+\section*{Appendix}
+\setcounter{table}{0}\renewcommand{\thetable}{A\arabic{table}}
+\setcounter{figure}{0}\renewcommand{\thefigure}{A\arabic{figure}}
+
+\begin{table}[h]
+\centering
+\small
+\caption{Speed of labelled objects (object-frames) over all 21 sequences, world frame via OXTS, line fit over $\pm3$ frames. Used to choose the static ($<0.5$\,m/s) and moving ($>0.75$\,m/s) thresholds.}
+\label{tab:speeds}
+\begin{tabular}{lrrrrrrr}
+\toprule
+m/s & 0--0.25 & 0.25--0.5 & 0.5--0.75 & 0.75--1 & 1--2 & 2--5 & $>5$ \\
+\midrule
+Car & 11158 & 3258 & 685 & 290 & 1507 & 3088 & 7289 \\
+Van & 1192 & 316 & 66 & 44 & 442 & 318 & 921 \\
+Truck & 106 & 86 & 51 & 17 & 97 & 147 & 685 \\
+Pedestrian & 1031 & 274 & 247 & 579 & 9209 & 128 & 0 \\
+Cyclist & 402 & 51 & 16 & 9 & 114 & 1010 & 336 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[h]
+\centering
+\small
+\caption{Precision / recall by ego speed (OXTS), test sequences, at the tuned thresholds. Moving points per bin: 52.7\,k, 77.2\,k, 69.7\,k, 27.5\,k.}
+\label{tab:speedbins}
+\begin{tabular}{lcccc}
+\toprule
+Method & $<1$\,m/s (stationary) & 1--5\,m/s & 5--10\,m/s & $>10$\,m/s \\
+\midrule
+Epipolar baseline & 0.72 / 0.73 & 0.51 / 0.15 & 0.37 / 0.05 & 0.47 / 0.14 \\
+Persistence + grouping & 0.75 / 0.69 & 0.58 / 0.16 & 0.49 / 0.07 & 0.57 / 0.21 \\
+Persistence + grouping + depth & 0.68 / 0.76 & 0.69 / 0.67 & 0.66 / 0.48 & 0.52 / 0.46 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[h]
+\centering
+\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth]{results/synthetic_detect.pdf}\caption{Lead points flagged by the depth test ($|z|>3$) in simulation, for two distances and frame gaps.}\end{subfigure}\hfill
+\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth]{results/synthetic_trifocal.pdf}\caption{Three-view transfer error of lead points against relative acceleration; minimal at constant velocity.}\end{subfigure}
+\caption{Further simulation results. In (a) detection is lost only near $v_o/v_c=0$ (a stopped car, which is correctly static) and the blind band narrows with a closer car and a longer frame gap.}
+\label{fig:app}
+\end{figure}
+
+\noindent\textbf{Code.} \texttt{src/} (loading, tracking, geometry, labels) and \texttt{scripts/} (\texttt{process\_sequence.py}, \texttt{evaluate.py}, \texttt{synthetic.py}, \texttt{view\_sequence.py}); every number in this report is produced by these scripts.
+
+\end{document}
