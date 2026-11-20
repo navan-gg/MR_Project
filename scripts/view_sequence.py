@@ -4,10 +4,10 @@
 Top panel: tracked points coloured by the epipolar (Sampson) distance for frames t -> t+1
 (green = consistent with a static world, red = violation). Bottom panel: the depth-consistency
 z-score for frames t -> t+gap. Ground-truth boxes: orange = moving, grey = static,
-magenta = lead vehicle.
+magenta = lead vehicle. Optional flow arrows (t -> t+1) on the top panel: key f or --flow.
 
 Interactive:  python scripts/view_sequence.py --seq 5
-              keys: d / space = next frame, a = previous, q = quit
+              keys: d / space = next frame, a = previous, f = flow arrows, q = quit
 Save a frame: python scripts/view_sequence.py --seq 5 --frame 120 --save results/qual.png
 Needs the cache from scripts/process_sequence.py and the images.
 """
@@ -30,7 +30,21 @@ def colour(v, lo, hi):
     return np.stack([np.zeros_like(a), 255 * np.minimum(1, 2 * (1 - a)), 255 * np.minimum(1, 2 * a)], 1)
 
 
-def draw(seq, f, d, labels, tau, kappa, gap):
+def flow(d, f):
+    """Positions at frame f and the same tracks at f+1 (tracks that survive one frame)."""
+    m0, m1 = d["frame"] == f, d["frame"] == f + 1
+    t0, t1 = d["tid"][m0], d["tid"][m1]
+    order = np.argsort(t1)
+    j = np.clip(np.searchsorted(t1[order], t0), 0, max(len(t1) - 1, 0))
+    if len(t1) == 0:
+        return np.zeros((0, 2)), np.zeros((0, 2))
+    hit = t1[order][j] == t0
+    p0 = np.c_[d["x"][m0], d["y"][m0]][hit]
+    p1 = np.c_[d["x"][m1], d["y"][m1]][order][j][hit]
+    return p0, p1
+
+
+def draw(seq, f, d, labels, tau, kappa, gap, arrows=False, arrow_scale=2.0):
     img = kitti.load_image(seq, f, 2, gray=False)
     top, bot = img.copy(), img.copy()
     m = d["frame"] == f
@@ -55,6 +69,11 @@ def draw(seq, f, d, labels, tau, kappa, gap):
     ok2 = np.isfinite(zs)
     for (x, y), c in zip(pts[ok2], colour(zs[ok2], kappa / 4, kappa * 4)):
         cv2.circle(bot, (int(x), int(y)), 3, tuple(int(v) for v in c), -1)
+    if arrows:  # flow t -> t+1, lengthened by arrow_scale so slow points stay visible
+        p0, p1 = flow(d, f)
+        for a, b in zip(p0, p0 + arrow_scale * (p1 - p0)):
+            cv2.arrowedLine(top, (int(a[0]), int(a[1])), (int(b[0]), int(b[1])), (255, 255, 0), 1,
+                            cv2.LINE_AA, tipLength=0.3)
     cv2.putText(top, f"seq {seq:04d} frame {f}: epipolar (Sampson, t->t+1)", (10, 25),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
     cv2.putText(bot, f"depth consistency |z| (t->t+{gap})", (10, 25),
@@ -69,20 +88,27 @@ def main():
     ap.add_argument("--tau", type=float, default=1.0, help="Sampson threshold (px^2) at yellow")
     ap.add_argument("--kappa", type=float, default=4.0, help="depth z-score at yellow")
     ap.add_argument("--gap", type=int, default=4, choices=[1, 2, 4])
+    ap.add_argument("--flow", action="store_true", help="draw flow arrows t -> t+1 on the top panel")
+    ap.add_argument("--arrow-scale", type=float, default=2.0, help="arrow length / true flow")
     ap.add_argument("--save", default="")
     args = ap.parse_args()
     d = np.load(os.path.join(CACHE, f"seq{args.seq:04d}.npz"))
     labels = kitti.load_labels(args.seq)
     n = int(d["frame"].max()) + 1
-    f = args.frame
+    f, arrows = args.frame, args.flow
     if args.save:
-        cv2.imwrite(args.save, draw(args.seq, f, d, labels, args.tau, args.kappa, args.gap))
+        cv2.imwrite(args.save, draw(args.seq, f, d, labels, args.tau, args.kappa, args.gap,
+                                    arrows, args.arrow_scale))
         return
     while True:
-        cv2.imshow("MR project viewer", draw(args.seq, f, d, labels, args.tau, args.kappa, args.gap))
+        cv2.imshow("MR project viewer", draw(args.seq, f, d, labels, args.tau, args.kappa, args.gap,
+                                             arrows, args.arrow_scale))
         k = cv2.waitKey(0) & 0xFF
         if k in (ord("q"), 27):
             break
+        if k == ord("f"):
+            arrows = not arrows
+            continue
         f = max(0, f - 1) if k == ord("a") else min(n - 1, f + 1)
 
 
