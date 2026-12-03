@@ -2,13 +2,16 @@
 """Run tracking, two-view geometry, stereo depth and ground-truth labelling on KITTI
 tracking sequences and cache one table of tracked points per sequence.
 
-Usage: python scripts/process_sequence.py [--seqs 0,1,...] [--workers 10]
-Output: $CACHE/seqXXXX.npz with one row per (frame, tracked point).
+Usage: python scripts/process_sequence.py [--seqs 0,1,...] [--workers 10] [--tracker cotracker]
+Output: $CACHE/seqXXXX.npz with one row per (frame, tracked point). With --tracker cotracker the
+points come from CoTracker3 (run first on the GPU, tracks saved as $CACHE_CT/tracks/seqXXXX.npz)
+and everything else is identical; output goes to $CACHE_CT.
 """
 import argparse
 import os
 import sys
 import time
+from functools import partial
 from multiprocessing import Pool
 
 import cv2
@@ -21,10 +24,42 @@ import labels as L  # noqa: E402
 from tracking import Tracker  # noqa: E402
 
 CACHE = os.environ.get("MR_CACHE", "/media/navanshu/crucial/MR_project/cache")
+CACHE_CT = os.environ.get("MR_CACHE_CT", CACHE + "_cotracker")
 GAPS = (1, 2, 4)
 
 
-def process(seq):
+def cache_dir(tracker):
+    return CACHE_CT if tracker == "cotracker" else CACHE
+
+
+def cotracker_tracks(seqs):
+    """Run CoTracker3 on the GPU, one sequence at a time; skips sequences already done."""
+    import cotracker_tracks as C
+    d = os.path.join(CACHE_CT, "tracks")
+    os.makedirs(d, exist_ok=True)
+    model = None
+    for seq in seqs:
+        path = os.path.join(d, f"seq{seq:04d}.npz")
+        if os.path.exists(path):
+            continue
+        model = model or C.load_model()
+        t0 = time.time()
+        fr = C.CoTracker(model).track(lambda f: C.bgr2rgb(kitti.load_image(seq, f, 2, gray=False)),
+                                      lambda f: kitti.load_image(seq, f, 2), kitti.n_frames(seq))
+        np.savez_compressed(path, frame=np.concatenate([np.full(len(i), f, np.int32)
+                                                        for f, (i, _) in enumerate(fr)]),
+                            tid=np.concatenate([i for i, _ in fr]),
+                            pts=np.concatenate([p for _, p in fr]))
+        print(f"seq {seq:04d}: CoTracker3 {time.time() - t0:.0f}s", flush=True)
+
+
+def load_tracks(seq, n):
+    d = np.load(os.path.join(CACHE_CT, "tracks", f"seq{seq:04d}.npz"))
+    fr = d["frame"]
+    return [(d["tid"][fr == f], d["pts"][fr == f]) for f in range(n)]
+
+
+def process(seq, tracker="klt"):
     cv2.setNumThreads(1)
     t0 = time.time()
     calib = kitti.load_calib(seq)
@@ -40,14 +75,14 @@ def process(seq):
     ego_vel = np.gradient(pos, axis=0) * kitti.FPS
     stereo = L.stereo_matcher()
 
-    tracker = Tracker()
-    frames = []
-    for f in range(n):
-        ids, pts = tracker.step(kitti.load_image(seq, f, 2))
-        frames.append((ids, pts))
+    if tracker == "cotracker":
+        frames = load_tracks(seq, n)
+    else:
+        klt = Tracker()
+        frames = [klt.step(kitti.load_image(seq, f, 2)) for f in range(n)]
 
-    rows = {k: [] for k in ["frame", "tid", "x", "y", "z", "label", "obj", "lead", "ratio",
-                            "ego_speed"]}
+    rows = {k: [] for k in ["frame", "tid", "x", "y", "z", "dspread", "dvalid", "label", "obj",
+                            "lead", "ratio", "ego_speed"]}
     for g in GAPS:
         for k in ["samp", "kind", "inl", "samp_orc", "rho", "rho_se", "scale"]:
             rows[f"{k}_{g}"] = []
@@ -58,6 +93,7 @@ def process(seq):
         m = len(ids)
         disp = L.disparity(stereo, kitti.load_image(seq, f, 2), kitti.load_image(seq, f, 3))
         z = L.sample_depth(disp, pts, K[0, 0], calib.baseline)
+        dspread, dvalid = L.disparity_stats(disp, pts)
         lab, obj, lead, ratio = L.label_points(pts, z, labs.get(f, []), vel, f, calib,
                                                ego_vel[f], T_w_c)
         rows["frame"].append(np.full(m, f, np.int32))
@@ -65,6 +101,8 @@ def process(seq):
         rows["x"].append(pts[:, 0])
         rows["y"].append(pts[:, 1])
         rows["z"].append(z)
+        rows["dspread"].append(dspread)
+        rows["dvalid"].append(dvalid.astype(np.int8))
         rows["label"].append(lab)
         rows["obj"].append(obj)
         rows["lead"].append(lead)
@@ -117,8 +155,8 @@ def process(seq):
     out["pairs"] = np.array([p for p in pair_info], dtype=float)
     out["fx"] = K[0, 0]
     out["baseline"] = calib.baseline
-    os.makedirs(CACHE, exist_ok=True)
-    np.savez_compressed(os.path.join(CACHE, f"seq{seq:04d}.npz"), **out)
+    os.makedirs(cache_dir(tracker), exist_ok=True)
+    np.savez_compressed(os.path.join(cache_dir(tracker), f"seq{seq:04d}.npz"), **out)
     return seq, n, len(out["frame"]), time.time() - t0
 
 
@@ -126,12 +164,21 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seqs", default=",".join(str(s) for s in range(21)))
     ap.add_argument("--workers", type=int, default=10)
+    ap.add_argument("--tracker", choices=["klt", "cotracker"], default="klt")
     args = ap.parse_args()
     seqs = [int(s) for s in args.seqs.split(",")]
+    if args.tracker == "cotracker":
+        # in a child process: forking the worker pool after CUDA is initialised hangs it
+        from multiprocessing import get_context
+        p = get_context("spawn").Process(target=cotracker_tracks, args=(seqs,))
+        p.start()
+        p.join()
+        if p.exitcode:
+            sys.exit(p.exitcode)
     # longest sequences first so the pool finishes evenly
     seqs.sort(key=lambda s: -kitti.n_frames(s))
     with Pool(args.workers) as pool:
-        for seq, n, rows, dt in pool.imap_unordered(process, seqs):
+        for seq, n, rows, dt in pool.imap_unordered(partial(process, tracker=args.tracker), seqs):
             print(f"seq {seq:04d}: {n} frames, {rows} point-rows, {dt:.0f}s", flush=True)
 
 

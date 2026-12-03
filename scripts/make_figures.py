@@ -19,10 +19,12 @@ SHORT = {
     "Pers. (5) + grouping + depth": "Pers. + grouping + depth",
     "F from OXTS poses (2 frames)": "Epipolar, $F$ from OXTS",
     "Depth test only (gap 4) + grouping": "Depth only + grouping",
+    "Pers. + grouping + robust persistent depth + object vote": "Robust depth + vote (new)",
 }
 
 
-def main():
+def main(out=OUT):
+    OUT = out
     res = json.load(open(os.path.join(OUT, "results.json")))
     curves = np.load(os.path.join(OUT, "pr_curves.npz"))
     tab = res["table"]
@@ -31,7 +33,8 @@ def main():
     for m, st, col in [("Epipolar (2 frames)", "-", "C0"), ("Epipolar, gap 4", "--", "C1"),
                        ("Persistence (5 frames)", "-.", "C2"), ("Persistence (5) + grouping", "-", "C3"),
                        ("Pers. (5) + grouping + depth", "-", "C4"),
-                       ("F from OXTS poses (2 frames)", ":", "C5")]:
+                       ("F from OXTS poses (2 frames)", ":", "C5"),
+                       ("Pers. + grouping + robust persistent depth + object vote", "-", "k")]:
         c = curves[m]
         ax.plot(c[:, 1], c[:, 0], st, color=col, lw=1.4, label=f"{SHORT[m]} ({tab[m]['AP']:.2f})")
         ax.plot(tab[m]["R"], tab[m]["P"], "o", color=col, ms=4)
@@ -49,10 +52,11 @@ def main():
 
     fig, ax = plt.subplots(figsize=(3.6, 3.9))
     names = ["Epipolar (2 frames)", "Persistence (5) + grouping",
-             "Depth test only (gap 4) + grouping", "Pers. (5) + grouping + depth"]
-    w = 0.2
+             "Depth test only (gap 4) + grouping", "Pers. (5) + grouping + depth",
+             "Pers. + grouping + robust persistent depth + object vote"]
+    w = 0.16
     for j, m in enumerate(names):
-        ax.bar(np.arange(4) + (j - 1.5) * w, [b["R"] for b in res["lead"][m]], w, label=SHORT[m])
+        ax.bar(np.arange(4) + (j - 2) * w, [b["R"] for b in res["lead"][m]], w, label=SHORT[m])
     ax.set_xticks(range(4), ["<0.5", "0.5-0.9", "0.9-1.1", ">1.1"])
     ax.set_xlabel(r"lead vehicle speed ratio $v_o/v_c$")
     ax.set_ylabel("recall of lead-vehicle points")

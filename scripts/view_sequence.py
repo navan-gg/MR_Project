@@ -44,15 +44,21 @@ def flow(d, f):
     return p0, p1
 
 
-def draw(seq, f, d, labels, tau, kappa, gap, arrows=False, arrow_scale=2.0):
+def draw(seq, f, d, labels, tau, kappa, gap, arrows=False, arrow_scale=2.0, old_z=False):
     img = kitti.load_image(seq, f, 2, gray=False)
     top, bot = img.copy(), img.copy()
     m = d["frame"] == f
     pts = np.c_[d["x"][m], d["y"][m]]
     samp = d["samp_1"][m]
-    sig_s = 0.5 / (float(d["fx"]) * float(d["baseline"]))
     rho, se, sc, z = d[f"rho_{gap}"][m], d[f"rho_se_{gap}"][m], d[f"scale_{gap}"][m], d["z"][m]
+    if old_z:  # mid-term noise model: 0.5 px disparity noise everywhere
+        sig_s = 0.5 / (float(d["fx"]) * float(d["baseline"]))
+    else:      # robust model (as in evaluate.py): noise grows with local disparity spread, no holes
+        sig_s = np.sqrt(0.25 + np.nan_to_num(d["dspread"][m], nan=np.inf) ** 2) / (
+            float(d["fx"]) * float(d["baseline"]))
     zs = np.abs((rho / sc - 1 / z) / np.sqrt((se * 0.5 / sc) ** 2 + sig_s ** 2))
+    if not old_z:
+        zs[d["dvalid"][m] < 20] = np.nan
     for o in labels.get(f, []):
         if o.type == "DontCare":
             continue
@@ -90,6 +96,7 @@ def main():
     ap.add_argument("--gap", type=int, default=4, choices=[1, 2, 4])
     ap.add_argument("--flow", action="store_true", help="draw flow arrows t -> t+1 on the top panel")
     ap.add_argument("--arrow-scale", type=float, default=2.0, help="arrow length / true flow")
+    ap.add_argument("--old-z", action="store_true", help="mid-term depth noise model in the bottom panel")
     ap.add_argument("--save", default="")
     args = ap.parse_args()
     d = np.load(os.path.join(CACHE, f"seq{args.seq:04d}.npz"))
@@ -98,11 +105,11 @@ def main():
     f, arrows = args.frame, args.flow
     if args.save:
         cv2.imwrite(args.save, draw(args.seq, f, d, labels, args.tau, args.kappa, args.gap,
-                                    arrows, args.arrow_scale))
+                                    arrows, args.arrow_scale, args.old_z))
         return
     while True:
         cv2.imshow("MR project viewer", draw(args.seq, f, d, labels, args.tau, args.kappa, args.gap,
-                                             arrows, args.arrow_scale))
+                                             arrows, args.arrow_scale, args.old_z))
         k = cv2.waitKey(0) & 0xFF
         if k in (ord("q"), 27):
             break

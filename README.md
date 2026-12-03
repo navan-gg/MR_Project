@@ -132,8 +132,9 @@ A:
 - [ ] Try the essential matrix (5-point, K is known) instead of F.
 
 B:
-- [ ] Depth test: fix the noise model (the chosen κ = 8 is well above the theoretical ~3), tune
-      SGBM, combine several frame gaps.
+- [x] Depth test: robust per-point stereo noise, persistence over 4 pairs, object vote
+      (F1 0.633 -> 0.661; see AGENTS.md).
+- [ ] Depth test: κ is still 6 vs the theoretical ~3; tune SGBM, combine several frame gaps.
 - [ ] Trifocal transfer with the three estimated cameras on KITTI braking/turning segments.
 - [ ] D455: install, record, extract, label (see below).
 

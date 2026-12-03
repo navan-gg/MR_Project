@@ -7,6 +7,8 @@ Point label at frame t:
  -1  ignore  : DontCare regions, objects with ambiguous speed, or points in a moving object's
                2D box without a valid stereo depth to decide object vs background
 """
+import warnings
+
 import cv2
 import numpy as np
 
@@ -38,6 +40,26 @@ def sample_depth(disp, pts, fx, baseline):
     valid = np.sum(np.isfinite(win), axis=1) >= 5
     z = np.where(valid & (d > 0.5), fx * baseline / np.where(d > 0, d, 1), np.nan)
     return z
+
+
+def disparity_stats(disp, pts, r=2):
+    """Reliability of the disparity around each point, over a (2r+1)^2 window:
+    robust spread (1.4826 * MAD of the valid disparities, px) and the number of valid pixels.
+    SGBM fails in patches (low texture, depth edges, thin structures), which shows up as
+    spread or holes in the window."""
+    h, w = disp.shape
+    x = np.clip(np.round(pts[:, 0]).astype(int), r, w - r - 1)
+    y = np.clip(np.round(pts[:, 1]).astype(int), r, h - r - 1)
+    win = np.stack([disp[y + dy, x + dx] for dy in range(-r, r + 1) for dx in range(-r, r + 1)], axis=1)
+    win = np.where(win > 0.5, win, np.nan)
+    n_valid = np.sum(np.isfinite(win), axis=1)
+    if not len(win):
+        return np.zeros(0), n_valid
+    with warnings.catch_warnings():  # all-NaN windows give NaN spread, which is what we want
+        warnings.simplefilter("ignore", RuntimeWarning)
+        med = np.nanmedian(win, axis=1)
+        spread = 1.4826 * np.nanmedian(np.abs(win - med[:, None]), axis=1)
+    return spread, n_valid
 
 
 def object_speeds(labels, T_w_c, n_frames):

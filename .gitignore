@@ -7,3 +7,5 @@ __pycache__/
 *.log
 *.out
 papers/
+CLAUDE.md
+AGENTS.md
