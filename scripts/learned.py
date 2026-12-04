@@ -36,7 +36,7 @@ from sklearn.ensemble import HistGradientBoostingClassifier
 sys.path.insert(0, os.path.dirname(__file__))
 import evaluate as E  # noqa: E402
 
-OUT = os.path.join(os.path.dirname(__file__), "..", "results")
+OUT = os.environ.get("MR_RESULTS", os.path.join(os.path.dirname(__file__), "..", "results"))
 TRACKERS = ["klt", "cotracker"]
 NAMES = {"klt": "KLT", "cotracker": "CoTracker3"}
 GEO = ["Epipolar (2 frames)", "Persistence (5) + grouping",
@@ -46,6 +46,8 @@ FOLDS = 5
 HGB = dict(max_iter=300, learning_rate=0.1, max_leaf_nodes=63, min_samples_leaf=200,
            l2_regularization=1.0, early_stopping=False, random_state=0)
 OBJ_FRAC = 0.25   # an object is detected in a frame when >= 25% of its points are flagged
+DROP = set()      # input names left out (--no-position drops the image position m_x, m_y)
+SUFFIX = ""       # output file suffix, "_nopos" with --no-position
 
 
 def context(D, groups):
@@ -85,7 +87,8 @@ def load(seqs):
 
 
 def inputs(D, with_geometry):
-    keys = sorted(k for k in D if k.startswith("m_") or (with_geometry and k.startswith("g_")))
+    keys = sorted(k for k in D if (k.startswith("m_") or (with_geometry and k.startswith("g_")))
+                  and k not in DROP)
     return np.stack([D[k] for k in keys], axis=1).astype(np.float32), keys
 
 
@@ -143,6 +146,15 @@ def object_detection(D, pred, sel, universe):
 RB = [(-10, 0.5), (0.5, 0.9), (0.9, 1.1), (1.1, 10)]
 
 
+def static_object_rates(D, pred):
+    """Flag rate on points of labelled objects that are static (parked or stopped cars), overall
+    and in seq 16 (the stopped car ahead). A position prior would flag these."""
+    so = (D["label"] == 0) & (D["obj"] >= 0)
+    s16 = so & (D["seq"] == 16)
+    return dict(static_obj_flagged=float(np.mean(pred[so])) if so.any() else float("nan"),
+                seq16_static_obj_flagged=float(np.mean(pred[s16])) if s16.any() else float("nan"))
+
+
 def lead_sel(D, lo, hi):
     return D["lead"] & (D["ratio"] >= lo) & (D["ratio"] < hi)
 
@@ -152,6 +164,7 @@ def score(D, pred, uni, prob=None):
     p, r, f1 = E.prf(pred, gt)
     stv = (D["label"] == 0) & D["mism_valid"] & ~D["mism"]
     row = dict(P=p, R=r, F1=f1, static_flagged=float(np.mean(pred[stv])),
+               **({} if not SUFFIX else static_object_rates(D, pred)),
                mism_flagged=float(np.mean(pred[D["mism"]])) if D["mism"].any() else float("nan"),
                obj_det=object_detection(D, pred, gt & (D["obj"] >= 0), uni["moving"]))
     if prob is not None:
@@ -183,10 +196,16 @@ def tracker_stats(tracker, labels):
 
 
 def main():
-    global OUT
+    global OUT, SUFFIX
     ap = argparse.ArgumentParser()
     ap.add_argument("--labels", choices=["stereo", "lidar"], default="stereo")
-    labels = ap.parse_args().labels
+    ap.add_argument("--no-position", action="store_true",
+                    help="leave out the image position (m_x, m_y); writes learned_nopos.*")
+    a = ap.parse_args()
+    labels = a.labels
+    if a.no_position:
+        DROP.update({"m_x", "m_y"})
+        SUFFIX = "_nopos"
     if labels == "lidar":
         OUT = os.path.join(OUT, "lidar")
     t0 = time.time()
@@ -240,8 +259,8 @@ def main():
                                    n_lead_test=int(Ds["lead"].sum()))
         print(tr, res["trackers"][tr]["stats"], flush=True)
 
-    json.dump(res, open(os.path.join(OUT, "learned.json"), "w"), indent=1, default=float)
-    np.savez(os.path.join(OUT, "learned_pr.npz"), **curves)
+    json.dump(res, open(os.path.join(OUT, f"learned{SUFFIX}.json"), "w"), indent=1, default=float)
+    np.savez(os.path.join(OUT, f"learned_pr{SUFFIX}.npz"), **curves)
     figures(res, curves)
     print(f"done {time.time() - t0:.0f}s", flush=True)
 
@@ -268,7 +287,7 @@ def figures(res, curves):
     ax.grid(alpha=0.3)
     ax.legend(loc="lower left", frameon=False)
     fig.tight_layout()
-    fig.savefig(os.path.join(OUT, "learned_pr.pdf"))
+    fig.savefig(os.path.join(OUT, f"learned_pr{SUFFIX}.pdf"))
 
     fig, ax = plt.subplots(figsize=(4.2, 3.2))
     bars = [(tr, m, f"{NAMES[tr]}, {lab}") for tr in TRACKERS for m, lab, _ in show]
@@ -284,7 +303,7 @@ def figures(res, curves):
     ax.grid(alpha=0.3, axis="y")
     ax.legend(fontsize=6, ncol=2, loc="upper left")
     fig.tight_layout()
-    fig.savefig(os.path.join(OUT, "learned_lead.pdf"))
+    fig.savefig(os.path.join(OUT, f"learned_lead{SUFFIX}.pdf"))
 
 
 if __name__ == "__main__":

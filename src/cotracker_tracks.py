@@ -26,6 +26,9 @@ CKPT = os.path.join(COTRACKER_DIR, "checkpoints", "scaled_offline.pth")
 CLIP, STEP = 24, 8   # chosen on 120 frames of seq 5: step 16 leaves too few points per frame
 VIS_THR = 0.6        # same rule as CoTracker's own online predictor (vis * conf > 0.6)
 RES = (384, 512)     # model input (H, W), the training resolution; 384x1248 was no better on seq 5
+# to_do item 3 (opt-in): refine every step with KLT at full resolution, started from CoTracker's
+# prediction, and end a track where KLT's forward-backward check fails (MR_COTRACKER_REFINE=1)
+REFINE = os.environ.get("MR_COTRACKER_REFINE", "0") == "1"
 
 
 def load_model(device="cuda"):
@@ -45,6 +48,27 @@ class CoTracker:
         self.model.model_resolution = res  # used to normalise the relative motion embedding
 
     @torch.no_grad()
+    def _model_split(self, v, qq):
+        """Run the model on all queries; only if the GPU runs out of memory (8 GB cards), split
+        the queries in halves and run them separately (points are then tracked jointly only with
+        the points of their half)."""
+        try:
+            with torch.autocast("cuda", dtype=torch.bfloat16):
+                tr, vis, conf, _ = self.model(video=v, queries=qq, iters=6)
+            return tr, vis, conf
+        except torch.OutOfMemoryError:
+            pass
+        except RuntimeError as e:  # torch.AcceleratorError on some builds
+            if "out of memory" not in str(e):
+                raise
+        torch.cuda.empty_cache()
+        if qq.shape[1] < 2:
+            raise RuntimeError("CoTracker: out of GPU memory with a single query")
+        h = qq.shape[1] // 2
+        parts = [self._model_split(v, qq[:, :h]), self._model_split(v, qq[:, h:])]
+        return tuple(torch.cat([p[i] for p in parts], dim=2) for i in range(3))
+
+    @torch.no_grad()
     def _run(self, frames, q):
         """frames: list of HxWx3 uint8 RGB; q: (N,2) query pixels at frame 0.
         Returns tracks (T,N,2) in pixels and a score (T,N) = visibility * confidence."""
@@ -55,8 +79,7 @@ class CoTracker:
         qq = torch.zeros((1, len(q), 3), device=self.device)
         qq[0, :, 1] = torch.from_numpy(q[:, 0]).to(self.device) * sx
         qq[0, :, 2] = torch.from_numpy(q[:, 1]).to(self.device) * sy
-        with torch.autocast("cuda", dtype=torch.bfloat16):
-            tr, vis, conf, _ = self.model(video=v, queries=qq, iters=6)
+        tr, vis, conf = self._model_split(v, qq)
         tr = tr[0].float().cpu().numpy()
         tr[..., 0] /= sx
         tr[..., 1] /= sy
@@ -64,6 +87,26 @@ class CoTracker:
         score = (vis[0].float() * conf[0].float()).cpu().numpy()
         score[0] = 1.0
         return tr, score
+
+    def refine(self, gray, tr, alive, t0, t1):
+        """KLT refinement of tr[t0+1..t1] (rows of this clip): frame t-1 -> t from the refined
+        position at t-1, initialised at CoTracker's position at t, with the forward-backward
+        check of the KLT tracker. Updates tr and alive in place."""
+        from tracking import LK
+        for t in range(t0 + 1, t1 + 1):
+            a = np.flatnonzero(alive[t])
+            if not len(a):
+                continue
+            prev, cur = gray(t - 1), gray(t)
+            p0 = tr[t - 1, a].astype(np.float32).reshape(-1, 1, 2)
+            init = tr[t, a].astype(np.float32).reshape(-1, 1, 2).copy()
+            p1, st1, _ = cv2.calcOpticalFlowPyrLK(prev, cur, p0, init, flags=cv2.OPTFLOW_USE_INITIAL_FLOW, **LK)
+            pb, st0, _ = cv2.calcOpticalFlowPyrLK(cur, prev, p1, None, **LK)
+            fb = np.linalg.norm((pb - p0).reshape(-1, 2), axis=1)
+            ok = (st1.ravel() == 1) & (st0.ravel() == 1) & (fb < self.det.fb_thresh)
+            tr[t, a[ok]] = p1.reshape(-1, 2)[ok]
+            dead = a[~ok]
+            alive[t:, dead] = False
 
     def track(self, load_rgb, load_gray, n):
         """load_rgb(f), load_gray(f): frame loaders; returns a list of (ids, pts) per frame."""
@@ -96,6 +139,14 @@ class CoTracker:
                 & (tr[..., 1] >= 0) & (tr[..., 1] < H - 1)
             alive = np.cumprod(ok, axis=0).astype(bool)  # once lost, a track stays dead
             last = min(s + self.step, e - 1)
+            if REFINE:
+                gcache = {}
+
+                def gray(t, s=s, gcache=gcache):
+                    if t not in gcache:
+                        gcache[t] = load_gray(s + t)
+                    return gcache[t]
+                self.refine(gray, tr, alive, 0, last - s)
             for t in range(last - s + 1):
                 a = alive[t]
                 out[s + t] = (ids[a].copy(), tr[t, a].astype(np.float32))

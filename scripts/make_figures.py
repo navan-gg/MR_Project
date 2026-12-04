@@ -8,7 +8,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 
-OUT = os.path.join(os.path.dirname(__file__), "..", "results")
+OUT = os.environ.get("MR_RESULTS", os.path.join(os.path.dirname(__file__), "..", "results"))
 plt.rcParams.update({"font.size": 9, "legend.fontsize": 7.5})
 
 SHORT = {

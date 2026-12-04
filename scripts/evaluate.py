@@ -20,10 +20,16 @@ from scipy.spatial import cKDTree  # noqa: E402
 
 CACHE = os.environ.get("MR_CACHE", "/media/navanshu/crucial/MR_project/cache")
 CACHE_CT = os.environ.get("MR_CACHE_CT", CACHE + "_cotracker")
-OUT = os.path.join(os.path.dirname(__file__), "..", "results")
+OUT = os.environ.get("MR_RESULTS", os.path.join(os.path.dirname(__file__), "..", "results"))
 
 
 LABELS = "stereo"
+DEPTH = "stereo"    # depth used by the depth test; "lidar" (--depth lidar) is a diagnostic
+MODEL = "F"         # two-view model; "essential" (--model essential) reads <cache>_essential
+KUNDU = False       # --kundu: add the Kundu et al. (IROS 2009) baseline from <cache>_kundu
+TRIFOCAL = False    # --trifocal: add the three-view transfer test from <cache>_trifocal
+DIAG = False        # failure_cases.py: also return stereo and LiDAR depth per point
+HISTORY = ()        # learned inputs over the last N frames of the track (scripts/history.py)
 
 
 def use_tracker(tracker, labels="stereo"):
@@ -31,7 +37,7 @@ def use_tracker(tracker, labels="stereo"):
     ground truth ('stereo': SGBM-based, as in the mid-term report; 'lidar': Velodyne-based)."""
     global CACHE, OUT, LABELS
     LABELS = labels
-    base = os.path.join(os.path.dirname(__file__), "..", "results")
+    base = os.environ.get("MR_RESULTS", os.path.join(os.path.dirname(__file__), "..", "results"))
     if labels == "lidar":
         base = os.path.join(base, "lidar")
     CACHE, OUT = (CACHE_CT, os.path.join(base, "cotracker")) if tracker == "cotracker" else \
@@ -56,11 +62,16 @@ def features(seq, extra=False):
     d = np.load(os.path.join(CACHE, f"seq{seq:04d}.npz"))
     order = np.lexsort((d["frame"], d["tid"]))
     c = {k: d[k][order] for k in d.files if d[k].ndim == 1 and len(d[k]) == len(order)}
+    if MODEL == "essential":  # scripts/essential.py: same rows, E instead of F
+        de = np.load(os.path.join(CACHE.rstrip("/\\") + "_essential", f"seq{seq:04d}.npz"))
+        c.update({k: de[k][order].astype(c[k].dtype) for k in de.files})
     n = len(order)
     tid, fr = c["tid"], c["frame"]
     if LABELS == "lidar":
         for k in ("label", "obj", "lead", "ratio"):
             c[k] = c[k + "_lidar"]
+    if DEPTH == "lidar":
+        lidar_depth(c)
 
     def shift(a, k, fill=np.nan):
         out = np.full(n, fill, dtype=float)
@@ -87,6 +98,8 @@ def features(seq, extra=False):
     # residual, and per-frame median/MAD re-scaling; both suppressed the lead vehicle.)
     rho, se, sc, z = c["rho_4"], c["rho_se_4"], c["scale_4"], c["z"]
     sig_d = np.sqrt(SIGMA_D ** 2 + np.nan_to_num(c["dspread"], nan=np.inf) ** 2) / (fx * b)
+    if DEPTH == "lidar":  # same nominal noise floor as stereo, without the disparity spread:
+        sig_d = np.full(n, SIGMA_D / (fx * b))  # the motion side dominates (static MAD ~0.003 1/m)
     zr = (rho / sc - 1.0 / z) / np.sqrt((se * SIGMA_PX / sc) ** 2 + sig_d ** 2)
     zr[c["dvalid"] < STEREO_MIN_VALID] = np.nan
     zr = np.abs(zr)
@@ -101,6 +114,15 @@ def features(seq, extra=False):
         zp = np.nanquantile(np.stack(back, axis=1), 0.4, axis=1, method="lower")
     f["z4p"] = np.where(np.isfinite(zp), zp, 0.0)
     srt = np.sort(s1, axis=1)
+    if TRIFOCAL:  # scripts/trifocal.py: transfer error into view t+4 (px^2), NaN = no transfer
+        f["tri2"] = np.load(os.path.join(CACHE.rstrip("/\\") + "_trifocal", f"seq{seq:04d}.npz"))["tri_2"][order]
+    if KUNDU:  # scripts/kundu.py: epipolar (OXTS F) + flow-vector bound, both in px^2
+        dk = np.load(os.path.join(CACHE.rstrip("/\\") + "_kundu", f"seq{seq:04d}.npz"))
+        k1 = np.fmax(c["samp_orc_1"], dk["fvb_1"][order])
+        f["kundu1"] = k1
+        f["kundu4"] = np.fmax(c["samp_orc_4"], dk["fvb_4"][order])
+        ks = np.stack([k1] + [np.where(same[k], shift(k1, k), np.nan) for k in (1, 2, 3)], axis=1)
+        f["kpers5"] = np.sort(np.nan_to_num(ks, nan=0.0), axis=1)[:, 1]
     # the OXTS-based F is only trusted in frames where it explains the static scene well
     st = (c["label"] == 0) & np.isfinite(c["samp_orc_1"])
     med = np.full(int(fr.max()) + 1, np.inf)
@@ -118,9 +140,36 @@ def features(seq, extra=False):
         mism_valid=orc_ok,
         **f,
     )
+    if DIAG:
+        out.update(z=c["z"], dvalid=c["dvalid"], zl=c.get("z_lidar", np.full(n, np.nan)))
     if extra:
         out.update(ml_inputs(c, n, same, shift, s1, f, zr, rho / sc - 1.0 / z, fx, b))
     return {k: np.asarray(v)[valid] for k, v in out.items()}
+
+
+def lidar_depth(c):
+    """Diagnostic (to_do item 5): replace the SGBM depth with the LiDAR depth z_lidar. The metric
+    scale of the motion inverse depth is re-estimated per frame pair from LiDAR in the same way
+    (median of rho * Z over F inliers with Z < 40 m). Points without LiDAR support get no depth
+    (dvalid 0), points with support count as fully valid with no disparity spread."""
+    zl = c["z_lidar"].astype(float)
+    ok = np.isfinite(zl)
+    c["z"] = np.where(ok, zl, np.nan)
+    c["dvalid"] = np.where(ok, 25, 0)
+    c["dspread"] = np.where(ok, 0.0, np.nan)
+    fr = c["frame"]
+    for g in (1, 2, 4):
+        rho, inl = c[f"rho_{g}"], c[f"inl_{g}"].astype(bool)
+        sc = np.full(len(fr), np.nan)
+        use = inl & ok & (zl < 40) & np.isfinite(rho)
+        for f_ in np.unique(fr[np.isfinite(rho)]):
+            sel = fr == f_
+            u = use & sel
+            if u.sum() > 20:
+                s_ = np.median(rho[u] * zl[u])
+                if s_ > 0:
+                    sc[sel] = s_
+        c[f"scale_{g}"] = sc
 
 
 def ml_inputs(c, n, same, shift, s1, f, zr, dz, fx, b):
@@ -163,7 +212,59 @@ def ml_inputs(c, n, same, shift, s1, f, zr, dz, fx, b):
     m["m_dspread"], m["m_dvalid"] = c["dspread"], c["dvalid"].astype(float)
     m["m_ego"] = c["ego_speed"]
     m["m_age"] = (fr - fr[first][inv]).astype(float)
+    if HISTORY:
+        h = track_history(tid, {"samp1": lg(c["samp_1"]), "z4r": f["z4r"], "fx": fxv, "fy": fyv,
+                                "idep": m["m_idep"]}, HISTORY)
+        g.update({k: v for k, v in h.items() if k.startswith("g_")})
+        m.update({k: v for k, v in h.items() if k.startswith("m_")})
     return {**g, **m}
+
+
+def track_history(tid, x, windows):
+    """Causal summaries of a track over its last N frames (rows sorted by track, then frame):
+    mean and max of the Sampson distance (log) and of the robust depth score (geometric, g_), and
+    mean, standard deviation and mean absolute change of the flow and the stereo inverse depth
+    (m_). NaNs are skipped. Only for to_do item 2 (does a longer track history help?)."""
+    n = len(tid)
+    new_track = np.r_[True, tid[1:] != tid[:-1]]
+    start = np.maximum.accumulate(np.where(new_track, np.arange(n), 0))  # first row of the track
+    pos = np.arange(n) - start                                           # rows since track start
+
+    def rolling(v, N):
+        """mean, std and max of v over the last N rows of the same track (NaN-aware)."""
+        ok = np.isfinite(v)
+        v0 = np.where(ok, v, 0.0)
+        cs = np.r_[0, np.cumsum(v0)]
+        cs2 = np.r_[0, np.cumsum(v0 * v0)]
+        cn = np.r_[0, np.cumsum(ok)]
+        lo = np.maximum(start, np.arange(n) - N + 1)
+        hi = np.arange(n) + 1
+        cnt = cn[hi] - cn[lo]
+        with np.errstate(invalid="ignore", divide="ignore"):
+            mean = (cs[hi] - cs[lo]) / cnt
+            var = (cs2[hi] - cs2[lo]) / cnt - mean ** 2
+        mx = np.where(ok, v, -np.inf)
+        for k in range(1, N):
+            prev = np.full(n, -np.inf)
+            prev[k:] = np.where(ok[:n - k], v[:n - k], -np.inf)
+            mx = np.maximum(mx, np.where(pos >= k, prev, -np.inf))
+        mx[~np.isfinite(mx)] = np.nan
+        return mean, np.sqrt(np.maximum(var, 0.0)), mx
+
+    out = {}
+    for N in windows:
+        for k, v in x.items():
+            v = np.asarray(v, float)
+            mean, std, mx = rolling(v, N)
+            if k in ("samp1", "z4r"):
+                out[f"g_h{N}_{k}_mean"], out[f"g_h{N}_{k}_max"] = mean, mx
+            else:
+                out[f"m_h{N}_{k}_mean"], out[f"m_h{N}_{k}_std"] = mean, std
+                dv = np.abs(np.r_[np.nan, np.diff(v)])
+                dv[new_track] = np.nan
+                out[f"m_h{N}_{k}_dmean"] = rolling(dv, N)[0]
+        out[f"m_h{N}_len"] = np.minimum(pos + 1, N).astype(float)
+    return out
 
 
 def load(seqs):
@@ -275,6 +376,25 @@ METHODS = {
 }
 
 
+KUNDU_METHODS = {  # only with --kundu
+    "Kundu: epipolar + FVB (OXTS, 2 frames)": ("kundu1", False, None, None),
+    "Kundu: epipolar + FVB (OXTS, gap 4)": ("kundu4", False, None, None),
+    "Kundu: persistence (5) + grouping": ("kpers5", True, None, None),
+}
+
+
+QUICK = ["Epipolar (2 frames)", "Epipolar, gap 4", "Persistence (5) + grouping",
+         "Robust persistent depth + grouping + object vote",
+         "Pers. + grouping + robust persistent depth + object vote"]  # --quick keeps these + added methods
+
+
+TRIFOCAL_METHODS = {  # only with --trifocal
+    "Trifocal transfer (t, t+2, t+4)": ("tri2", False, None, None),
+    "Trifocal transfer + grouping": ("tri2", True, None, None),
+    "Trifocal + grouping + robust persistent depth + object vote": ("tri2", True, "z4p", "add"),
+}
+
+
 def predict(D, groups, method, tau, kappa=None):
     key, grp, dkey, vote = METHODS[method]
     cand = (np.nan_to_num(D[key], nan=0.0) > tau) if key else np.zeros(len(D["label"]), bool)
@@ -306,8 +426,37 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--tracker", choices=["klt", "cotracker"], default="klt")
     parser.add_argument("--labels", choices=["stereo", "lidar"], default="stereo")
+    parser.add_argument("--depth", choices=["stereo", "lidar"], default="stereo",
+                        help="depth for the depth test; lidar writes to <out>/depth_lidar")
+    parser.add_argument("--trifocal", action="store_true",
+                        help="add the trifocal transfer test (scripts/trifocal.py); writes to <out>/trifocal")
+    parser.add_argument("--kundu", action="store_true",
+                        help="add the Kundu et al. baseline (scripts/kundu.py); writes to <out>/kundu")
+    parser.add_argument("--model", choices=["F", "essential"], default="F",
+                        help="essential: 5-point E from scripts/essential.py; writes to <out>/essential")
+    parser.add_argument("--quick", action="store_true",
+                        help="only the QUICK baseline methods plus any added ones; no figures")
     a = parser.parse_args()
     use_tracker(a.tracker, a.labels)
+    parser_model = a.model
+    global DEPTH, OUT, MODEL, KUNDU, TRIFOCAL
+    KUNDU, TRIFOCAL = a.kundu, a.trifocal
+    if TRIFOCAL:
+        OUT = os.path.join(OUT, "trifocal")
+        METHODS.update(TRIFOCAL_METHODS)
+    if KUNDU:
+        OUT = os.path.join(OUT, "kundu")
+        METHODS.update(KUNDU_METHODS)
+    if a.quick:
+        added = set(TRIFOCAL_METHODS if TRIFOCAL else ()) | set(KUNDU_METHODS if KUNDU else ())
+        for m in list(METHODS):
+            if m not in QUICK and m not in added:
+                del METHODS[m]
+    DEPTH, MODEL = a.depth, parser_model
+    if MODEL == "essential":
+        OUT = os.path.join(OUT, "essential")
+    if DEPTH == "lidar":
+        OUT = os.path.join(OUT, "depth_lidar")
     os.makedirs(OUT, exist_ok=True)
     print("loading", flush=True)
     Dt, Ds = load(TUNE), load(TEST)
@@ -365,6 +514,8 @@ def main():
     for m in ["Epipolar (2 frames)", "Persistence (5) + grouping", "Pers. (5) + grouping + depth",
               "Pers. + grouping + robust persistent depth",
               "Pers. + grouping + robust persistent depth + object vote"]:
+        if m not in METHODS:
+            continue
         tau, k = chosen[m]
         pred = predict(Ds, Gs, m, tau, k)
         speed[m] = []
@@ -399,6 +550,9 @@ def main():
     np.savez(os.path.join(OUT, "pr_curves.npz"), taus=TAUS, **{m: c for m, c in curves.items()})
 
     # figures
+    if a.quick:
+        print("done", flush=True)
+        return
     import make_figures
     make_figures.main(OUT)
     print("done", flush=True)
