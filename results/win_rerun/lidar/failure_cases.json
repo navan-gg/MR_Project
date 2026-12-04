@@ -1,0 +1,150 @@
+{
+ "method": "Pers. + grouping + robust persistent depth + object vote",
+ "tau": 1.2589254117941662,
+ "kappa": 8,
+ "n_test": 3314866,
+ "n_moving": 195798,
+ "n_static": 3119068,
+ "n_fp": 61902,
+ "n_fn": 84075,
+ "fp_source": {
+  "epipolar_only": 0.18727989402604117,
+  "depth_only": 0.7050014539110206,
+  "both": 0.034473845756195276,
+  "neither_vote_only": 0.07324480630674292
+ },
+ "fp_depth_disp_err": {
+  "n_with_lidar": 29927,
+  "median_px": 0.5559380462205379,
+  "frac_gt_1px": 0.3056103184415411,
+  "frac_gt_2px": 0.19163297356901796,
+  "tn_median_px": 0.5068896990838141,
+  "tn_frac_gt_1px": 0.2289482643297433
+ },
+ "fp_rate_static": 0.0198463130653131,
+ "fp_by_ego": [
+  {
+   "lo": 0,
+   "hi": 1,
+   "share_of_fp": 0.3027527381990889,
+   "static_flag_rate": 0.014149832234527373,
+   "depth_share": 0.5085107518275439
+  },
+  {
+   "lo": 1,
+   "hi": 5,
+   "share_of_fp": 0.31835804982068433,
+   "static_flag_rate": 0.020057974436693257,
+   "depth_share": 0.8542142385954229
+  },
+  {
+   "lo": 5,
+   "hi": 10,
+   "share_of_fp": 0.23026719653646086,
+   "static_flag_rate": 0.02637290255495588,
+   "depth_share": 0.8442542444226182
+  },
+  {
+   "lo": 10,
+   "hi": 100,
+   "share_of_fp": 0.14862201544376596,
+   "static_flag_rate": 0.03387097368004447,
+   "depth_share": 0.8018478260869565
+  }
+ ],
+ "recall_by_ego": [
+  {
+   "lo": 0,
+   "hi": 1,
+   "n": 41979,
+   "R": 0.7786988732461468
+  },
+  {
+   "lo": 1,
+   "hi": 5,
+   "n": 65987,
+   "R": 0.6048312546410657
+  },
+  {
+   "lo": 5,
+   "hi": 10,
+   "n": 62124,
+   "R": 0.4578262829180349
+  },
+  {
+   "lo": 10,
+   "hi": 100,
+   "n": 25708,
+   "R": 0.4154737824801618
+  }
+ ],
+ "recall_by_distance": [
+  {
+   "lo": 0,
+   "hi": 10,
+   "n": 45371,
+   "R": 0.7831654581120099
+  },
+  {
+   "lo": 10,
+   "hi": 20,
+   "n": 75915,
+   "R": 0.6857933214779688
+  },
+  {
+   "lo": 20,
+   "hi": 40,
+   "n": 65045,
+   "R": 0.3349527250365132
+  },
+  {
+   "lo": 40,
+   "hi": 1000000000.0,
+   "n": 9467,
+   "R": 0.24728002535122004
+  }
+ ],
+ "recall_no_lidar_depth": NaN,
+ "fn_lead_frac": 0.34119536128456734,
+ "fn_no_stereo_frac": 0.16982456140350877,
+ "recall_no_stereo": 0.2575143005720229,
+ "recall_with_stereo": 0.6047018712337456,
+ "examples": {
+  "false alarms": {
+   "seq": 20,
+   "frame": 803,
+   "n_fp": 1005,
+   "n_fn": 0,
+   "n_tp": 0,
+   "ego": 0.15066387355129626,
+   "lead_ratio": null,
+   "fp_epipolar": 0,
+   "fp_depth": 917,
+   "fp_disp_err_median": 0.6173960757638088
+  },
+  "missed slow lead car": {
+   "seq": 20,
+   "frame": 288,
+   "n_fp": 68,
+   "n_fn": 159,
+   "n_tp": 0,
+   "ego": 8.06612421826911,
+   "lead_ratio": 0.596889766333716,
+   "fp_epipolar": 0,
+   "fp_depth": 66,
+   "fp_disp_err_median": 0.7792416800566304
+  },
+  "missed movers": {
+   "seq": 18,
+   "frame": 334,
+   "n_fp": 0,
+   "n_fn": 133,
+   "n_tp": 0,
+   "ego": 0.24695208138446847,
+   "lead_ratio": NaN,
+   "fp_epipolar": 0,
+   "fp_depth": 0,
+   "fp_disp_err_median": null
+  }
+ }
+}
