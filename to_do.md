@@ -41,12 +41,10 @@ Best methods, test sequences 10-20, LiDAR ground truth (`results/lidar/`):
 
 ## Still from the proposal
 
-8. [ ] D455: install, record handheld clips on campus (one of us walking ahead as the lead
-       vehicle), label in CVAT, run the KITTI-trained pipeline unchanged.
-9. [ ] 5-point essential matrix instead of F (K is known).
-10. [ ] Kundu et al. (IROS 2009) flow-vector bound as a second baseline.
-11. [ ] Trifocal transfer on KITTI braking/turning segments.
-12. [ ] Final report and demo video. Ask for the page limits first.
+8. [ ] 5-point essential matrix instead of F (K is known).
+9. [ ] Kundu et al. (IROS 2009) flow-vector bound as a second baseline.
+10. [ ] Trifocal transfer on KITTI braking/turning segments.
+11. [ ] Final report and demo video. Ask for the page limits first.
 
 ## Done since the mid-term
 

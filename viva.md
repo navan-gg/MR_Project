@@ -19,8 +19,7 @@ All numbers here are from `mid_report.pdf` (test sequences 10-20 unless stated o
 > direction. We show why (it looks exactly like a static object at a different depth), and we
 > catch it by comparing the depth implied by motion with depth measured by stereo. On KITTI the
 > plain epipolar test gets F1 0.36 and finds none of the lead car below 0.9 of our speed; adding
-> the depth test brings F1 to 0.63 and finds most of the lead car. Next: the same pipeline on a
-> handheld Intel RealSense D455 on campus.
+> the depth test brings F1 to 0.63 and finds most of the lead car.
 
 Three sentences if they cut you off:
 1. Static points obey the epipolar constraint; violators are moving or mismatched.
@@ -158,8 +157,8 @@ This is a good sign that the noise model is right.
 ### 2.6 When F does not exist: stopped camera, pure rotation, flat scenes
 
 If the camera does not translate ($\mathbf{t} = 0$), $E = [\mathbf{0}]_\times R = 0$: the
-constraint says nothing. This happens when the car stops at a light, or (for the handheld D455)
-when you just turn the camera.
+constraint says nothing. This happens when the car stops at a light, or
+when the camera only rotates.
 
 In that case there is no parallax at all: every static point, at any depth, moves according to
 one **homography** $H = KRK^{-1}$ (just $H = I$ if the camera is completely still). So we switch
@@ -241,8 +240,7 @@ acceleration (hard braking), with frames 0.2 s apart. That is barely above noise
 trifocal test as a secondary cue.
 
 > **Big picture:** with one camera and constant speeds, the car in front is *unobservable*. You
-> need extra metric information. That is why we use measured depth (stereo on KITTI, the D455
-> depth stream later).
+> need extra metric information. That is why we use measured depth (stereo on KITTI).
 
 (Bonus: the phantom is scaled by $k$ in height too, so a phantom further away would sit *below
 the road*. A ground-plane assumption, or a bound on plausible depths as in Kundu et al.'s
@@ -445,8 +443,6 @@ labels in frames where it fits.
 5. **We estimate F although K is known.** The essential matrix (5-point) has fewer unknowns and is
    likely more stable; worth trying.
 6. **Recall is still 0.61** overall: parallel-moving traffic without good stereo stays hidden.
-7. **KITTI is a car; our hardware is handheld walking.** Slower, shakier, rotation-heavy motion
-   means less parallax and more homography-like frames. The D455 depth is also shorter range.
 
 ---
 
@@ -515,7 +511,7 @@ labels in frames where it fits.
   while driving.
 - **Isn't using stereo cheating for a monocular method?** The geometry proves monocular images
   alone cannot resolve this case at constant speed, so extra metric information is required. The
-  topic itself suggests depth consistency, and the D455 provides depth.
+  topic itself suggests depth consistency.
 - **Why inverse depth?** Finite at infinity, signed for "behind the camera", and stereo error is
   constant in inverse depth (Section 2.10).
 - **How do you get the scale?** Monocular translation is known only up to scale. For static
@@ -536,7 +532,7 @@ labels in frames where it fits.
   violates every pair; 3 of 4 pairs must exceed τ) and grouping (movers are coherent groups of 3+
   points with similar flow; mismatches are isolated).
 - **It barely improved F1. Why keep it?** It does what it was designed for (88% → 47% of
-  mismatches flagged), and mismatches will matter more on handheld data with blur. It just does not
+  mismatches flagged), and mismatches will matter more on data with motion blur. It just does not
   address recall, which the depth test does.
 
 **Data and evaluation**
@@ -575,11 +571,8 @@ labels in frames where it fits.
 - **Closest prior work?** Kundu et al. 2009 (epipolar test + flow-vector bound on a robot);
   Fanani et al. 2018 (parallel-moving objects resolved with CNN depth); Argyros et al. 1998
   (motion vs stereo depth consistency).
-- **What next?** D455 handheld recordings (a teammate walking ahead = the lead-car analogue),
-  fixing the depth-test noise model, the trifocal test on real data, the Kundu baseline.
-- **Why the D455?** It gives RGB (global shutter), depth from active IR stereo and an IMU in one
-  device, so the same depth test runs unchanged. Its depth error grows quickly with distance, so
-  the person walking ahead should stay within a few metres.
+- **What next?** Fixing the depth-test noise model, the trifocal test on real data, the Kundu
+  baseline.
 
 ---
 

@@ -25,7 +25,7 @@ def main():
             out.setdefault(types[key], []).append(float(np.linalg.norm(v[:2])))
     hist = {t: np.histogram(v, EDGES)[0].tolist() for t, v in out.items()}
     json.dump({"edges": EDGES, "hist": hist},
-              open(os.path.join(os.path.dirname(__file__), "..", "results", "speed_hist.json"), "w"))
+              open(os.path.join(os.environ.get("MR_RESULTS", os.path.join(os.path.dirname(__file__), "..", "results")), "speed_hist.json"), "w"))
     for t in ("Car", "Van", "Truck", "Pedestrian", "Cyclist"):
         print(t, hist.get(t))
 

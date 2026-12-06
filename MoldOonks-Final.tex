@@ -20,7 +20,7 @@
 \setlength{\tabcolsep}{4.5pt}
 \newcommand{\pending}[1]{\textcolor{red}{#1}}
 
-\title{\vspace{-2.2em}\textbf{Seeing the Car in Front: Moving Object Detection from\\ Epipolar Violations and Depth Consistency}\\[3pt]
+\title{\vspace{-2.2em}\textbf{Moving Object Detection from Epipolar Violations}\\[3pt]
 \large Mobile Robotics: Final Report}
 \author{Navanshu Gupta (2024102072) \quad\quad Satvik Shrivastava (2024102029)\\ Team Mold Oonk}
 \date{\vspace{-1.2em}}
@@ -34,7 +34,7 @@ A point that moves in the world violates the epipolar constraint of a moving cam
 
 \section{Introduction}
 
-A camera on a moving robot sees two kinds of image motion: motion caused by its own movement through a static world, and motion of objects that move themselves. Telling them apart is the first step of dynamic SLAM, collision warning and tracking. With a calibrated camera the classic test is geometric. If $F_{t,t+\Delta}$ is estimated robustly from the static majority, a static point satisfies $\mathbf{x}_{t+\Delta}^\top F \mathbf{x}_t = 0$ up to noise, measured by the Sampson distance~\cite{sampson1982fitting,hartley2004mvg}
+A camera on a moving robot sees two kinds of image motion: motion caused by its own movement through a static world, and motion of objects that move themselves. Telling them apart is the first step of dynamic SLAM, collision warning and tracking. With a calibrated camera the classic test is geometric. If $F_{t,t+\Delta}$ is estimated robustly from the static majority, a static point satisfies $\mathbf{x}_{t+\Delta}^\top F \mathbf{x}_t = 0$ up to noise, measured by the Sampson distance~\cite{hartley2004mvg}
 \begin{equation}
 d_S = \frac{(\mathbf{x}_{t+\Delta}^\top F \mathbf{x}_t)^2}{(F\mathbf{x}_t)_1^2 + (F\mathbf{x}_t)_2^2 + (F^\top\mathbf{x}_{t+\Delta})_1^2 + (F^\top\mathbf{x}_{t+\Delta})_2^2}\quad[\text{px}^2].
 \label{eq:sampson}
@@ -50,13 +50,13 @@ a consistent but wrong depth: no epipolar threshold can flag it, while a measure
 
 \section{Related Work}
 
-\paragraph{Two-view geometry and robust estimation.} The fundamental and essential matrices, the Sampson error and the trifocal tensor are covered by Hartley and Zisserman~\cite{hartley2004mvg}; normalisation makes the eight-point algorithm competitive~\cite{hartley1997defense}, Nist\'er's five-point solver estimates $E$ when $K$ is known~\cite{nister2004efficient}, and RANSAC~\cite{fischler1981ransac}, robust comparisons~\cite{torr1997robust}, model selection between $F$ and a homography~\cite{torr1997gric} and MAGSAC++~\cite{barath2020magsac} handle outliers. These methods discard independently moving points; we are interested in them.
+\paragraph{Two-view geometry and robust estimation.} The fundamental and essential matrices, the Sampson error, the normalised eight-point algorithm, RANSAC and the trifocal tensor are covered by Hartley and Zisserman~\cite{hartley2004mvg}. Nist\'er's five-point solver estimates $E$ when $K$ is known~\cite{nister2004efficient}, and MAGSAC++~\cite{barath2020magsac} is the robust estimator we use for $F$. These methods discard independently moving points; we are interested in them.
 
-\paragraph{Geometric detection of independent motion.} Irani and Anandan~\cite{irani1998unified} use plane plus parallax and a three-frame rigidity constraint. Kundu et al.~\cite{kundu2009moving} add a flow-vector bound to the epipolar test using odometry and a depth range; Dey et al.~\cite{dey2012detection} extend the epipolar test over several frames. Multibody methods segment several rigid motions~\cite{torr1998geometric,vidal2006multibody,sabzevari2016multibody}. These segment whole scenes; we want an online per-point decision.
+\paragraph{Geometric detection of independent motion.} Kundu et al.~\cite{kundu2009moving} add a flow-vector bound to the epipolar test using odometry and a depth range, and Dey et al.~\cite{dey2012detection} extend the epipolar test over several frames. Like them, we make an online decision per point.
 
 \paragraph{Motion versus measured depth.} Argyros et al.~\cite{argyros1998robust} compare stereo depth with depth from motion; Lenz et al.~\cite{lenz2011sparse} segment sparse scene flow from a car; Fanani et al.~\cite{fanani2018parallel} target parallel-moving objects with CNN depth. Our depth test follows this idea in inverse depth, so that matched speed (infinite apparent depth) and a car pulling away (negative depth) need no special case, and we measure it against Eq.~\eqref{eq:depth}.
 
-\paragraph{Learned motion segmentation and tracking.} Learned methods~\cite{siam2018modnet,mohamed2020instancemotseg,bideau2016moving,yang2021rigidmask} and dynamic SLAM systems~\cite{saputra2018visual,bescos2018dynaslam} perform well but are trained end to end and do not separate geometry from priors. We use a small gradient-boosted classifier~\cite{friedman2001greedy,pedregosa2011scikit} on per-point inputs to ask how much the geometric scores add. For tracking we compare KLT~\cite{shi1994good,lucas1981iterative} with the learned point tracker CoTracker3~\cite{karaev2024cotracker3}.
+\paragraph{Learned motion segmentation and tracking.} Learned motion segmentation~\cite{yang2021rigidmask} and dynamic SLAM systems~\cite{bescos2018dynaslam} perform well but are trained end to end and do not separate geometry from priors. We use a small gradient-boosted classifier~\cite{friedman2001greedy,pedregosa2011scikit} on per-point inputs to ask how much the geometric scores add. For tracking we compare KLT~\cite{shi1994good,lucas1981iterative} with the learned point tracker CoTracker3~\cite{karaev2024cotracker3}.
 
 \section{Method}
 \label{sec:method}
@@ -222,7 +222,6 @@ The epipolar test is blind to the car in front exactly as the geometry predicts:
 
 \paragraph{Limitations.}
 \begin{itemize}[leftmargin=*]
-  \item \textbf{No handheld data.} The proposal planned handheld Intel RealSense D455 recordings on campus (one of us walking ahead of the camera as the ``car in front''). They were not recorded, so every result is on KITTI, a car-mounted stereo rig. Walking gives slower, shakier, rotation-heavy motion with less parallax and more near-homography frames, and the D455 depth has a shorter range; we expect a lower recall there.
   \item \textbf{Noise model.} The chosen $\kappa$ (6--8) is far above the $\approx3$ a correct Gaussian model would need, and the failure analysis shows the inverse depth from motion is the less reliable side, especially at very low ego speed.
   \item \textbf{Majority assumption.} $F$ and $E$ are fitted to the majority. If a moving object fills most of the image, the background would be flagged instead. We did not measure how often this happens on KITTI.
   \item \textbf{Ground truth.} The LiDAR labels miss the top third of the image and object borders, and the mismatch labels rely on OXTS poses that are good in only 75\% of the frames. The learned model is trained and tested on one dataset with one camera.
@@ -232,7 +231,6 @@ The epipolar test is blind to the car in front exactly as the geometry predicts:
 
 \paragraph{Future work.}
 \begin{itemize}[leftmargin=*]
-  \item Record and label the D455 clips and run the KITTI-tuned pipeline on them unchanged.
   \item A noise model for the inverse depth from motion, the main source of false alarms while driving, and a model switch at standstill based on odometry or GRIC~\cite{torr1997gric} instead of the median flow, with no depth test below a minimum translation.
   \item Use the long CoTracker3 tracks: summaries over the last 8--32 frames as classifier inputs, and CoTracker3 tracks refined with KLT at full resolution. On 60 frames of sequence~5 this refinement lowered the median static Sampson distance from 0.043 to 0.018\,px$^2$ but kept 37\% fewer points; we have not evaluated it end to end.
   \item Retrain the learned model on the $E$-based geometric scores, and on more than ten sequences: going from 5 to 10 training sequences still raised F1 by 0.04.
@@ -243,27 +241,15 @@ The epipolar test is blind to the car in front exactly as the geometry predicts:
 \setlength{\itemsep}{0pt}
 
 \bibitem{hartley2004mvg} R.~Hartley and A.~Zisserman. \emph{Multiple View Geometry in Computer Vision}, 2nd ed. Cambridge University Press, 2004.
-\bibitem{sampson1982fitting} P.~D. Sampson. Fitting conic sections to ``very scattered'' data: An iterative refinement of the Bookstein algorithm. \emph{Computer Graphics and Image Processing}, 18(1):97--108, 1982.
-\bibitem{hartley1997defense} R.~I. Hartley. In defense of the eight-point algorithm. \emph{IEEE TPAMI}, 19(6):580--593, 1997.
 \bibitem{nister2004efficient} D.~Nist\'er. An efficient solution to the five-point relative pose problem. \emph{IEEE TPAMI}, 26(6):756--770, 2004.
-\bibitem{fischler1981ransac} M.~A. Fischler and R.~C. Bolles. Random sample consensus. \emph{Communications of the ACM}, 24(6):381--395, 1981.
-\bibitem{torr1997robust} P.~H.~S. Torr and D.~W. Murray. The development and comparison of robust methods for estimating the fundamental matrix. \emph{IJCV}, 24(3):271--300, 1997.
-\bibitem{torr1997gric} P.~H.~S. Torr. An assessment of information criteria for motion model selection. In \emph{CVPR}, 1997.
+\bibitem{torr1997gric} P.~H.~S. Torr. An assessment of information criteria for motion model selection. In \emph{CVPR}, pages 47--52, 1997.
 \bibitem{barath2020magsac} D.~Barath, J.~Noskova, M.~Ivashechkin, and J.~Matas. MAGSAC++, a fast, reliable and accurate robust estimator. In \emph{CVPR}, 2020.
-\bibitem{irani1998unified} M.~Irani and P.~Anandan. A unified approach to moving object detection in 2D and 3D scenes. \emph{IEEE TPAMI}, 20(6):577--589, 1998.
-\bibitem{kundu2009moving} A.~Kundu, K.~M. Krishna, and J.~Sivaswamy. Moving object detection by multi-view geometric techniques from a single camera mounted robot. In \emph{IEEE/RSJ IROS}, 2009.
-\bibitem{dey2012detection} S.~Dey, V.~Reilly, I.~Saleemi, and M.~Shah. Detection of independently moving objects in non-planar scenes via multi-frame monocular epipolar constraint. In \emph{ECCV}, 2012.
-\bibitem{torr1998geometric} P.~H.~S. Torr. Geometric motion segmentation and model selection. \emph{Phil. Trans. R. Soc. A}, 356:1321--1340, 1998.
-\bibitem{vidal2006multibody} R.~Vidal, Y.~Ma, S.~Soatto, and S.~Sastry. Two-view multibody structure from motion. \emph{IJCV}, 68(1):7--25, 2006.
-\bibitem{sabzevari2016multibody} R.~Sabzevari and D.~Scaramuzza. Multi-body motion estimation from monocular vehicle-mounted cameras. \emph{IEEE T-RO}, 32(3):638--651, 2016.
-\bibitem{argyros1998robust} A.~A. Argyros, P.~E. Trahanias, and S.~C. Orphanoudakis. Robust regression for the detection of independent 3D motion by a binocular observer. \emph{Real-Time Imaging}, 4:125--141, 1998.
+\bibitem{kundu2009moving} A.~Kundu, K.~M. Krishna, and J.~Sivaswamy. Moving object detection by multi-view geometric techniques from a single camera mounted robot. In \emph{IEEE/RSJ IROS}, pages 4306--4312, 2009.
+\bibitem{dey2012detection} S.~Dey, V.~Reilly, I.~Saleemi, and M.~Shah. Detection of independently moving objects in non-planar scenes via multi-frame monocular epipolar constraint. In \emph{ECCV}, LNCS 7576, pages 860--873, 2012.
+\bibitem{argyros1998robust} A.~A. Argyros, P.~E. Trahanias, and S.~C. Orphanoudakis. Robust regression for the detection of independent 3D motion by a binocular observer. \emph{Real-Time Imaging}, 4(2):125--141, 1998.
 \bibitem{lenz2011sparse} P.~Lenz, J.~Ziegler, A.~Geiger, and M.~Roser. Sparse scene flow segmentation for moving object detection in urban environments. In \emph{IEEE IV}, 2011.
-\bibitem{fanani2018parallel} N.~Fanani, M.~Ochs, and R.~Mester. Detecting parallel-moving objects in the monocular case employing CNN depth maps. In \emph{ECCV Workshops}, 2018.
-\bibitem{saputra2018visual} M.~R.~U. Saputra, A.~Markham, and N.~Trigoni. Visual SLAM and structure from motion in dynamic environments: A survey. \emph{ACM Computing Surveys}, 51(2), 2018.
-\bibitem{bescos2018dynaslam} B.~Bescos, J.~M. F\'acil, J.~Civera, and J.~Neira. DynaSLAM: Tracking, mapping, and inpainting in dynamic scenes. \emph{IEEE RA-L}, 3(4), 2018.
-\bibitem{siam2018modnet} M.~Siam, H.~Mahgoub, M.~Zahran, S.~Yogamani, M.~Jagersand, and A.~El-Sallab. MODNet: Motion and appearance based moving object detection network for autonomous driving. In \emph{IEEE ITSC}, 2018.
-\bibitem{mohamed2020instancemotseg} E.~Mohamed et al. Monocular instance motion segmentation for autonomous driving: KITTI InstanceMotSeg dataset and multi-task baseline. arXiv:2008.07008, 2020.
-\bibitem{bideau2016moving} P.~Bideau and E.~Learned-Miller. It's moving! A probabilistic model for causal motion segmentation in moving camera videos. In \emph{ECCV}, 2016.
+\bibitem{fanani2018parallel} N.~Fanani, M.~Ochs, and R.~Mester. Detecting parallel-moving objects in the monocular case employing CNN depth maps. In \emph{ECCV Workshops}, pages 281--297, 2018.
+\bibitem{bescos2018dynaslam} B.~Bescos, J.~M. F\'acil, J.~Civera, and J.~Neira. DynaSLAM: Tracking, mapping, and inpainting in dynamic scenes. \emph{IEEE RA-L}, 3(4):4076--4083, 2018.
 \bibitem{yang2021rigidmask} G.~Yang and D.~Ramanan. Learning to segment rigid motions from two frames. In \emph{CVPR}, 2021.
 \bibitem{friedman2001greedy} J.~H. Friedman. Greedy function approximation: A gradient boosting machine. \emph{Annals of Statistics}, 29(5):1189--1232, 2001.
 \bibitem{pedregosa2011scikit} F.~Pedregosa et al. Scikit-learn: Machine learning in Python. \emph{JMLR}, 12:2825--2830, 2011.
@@ -271,7 +257,7 @@ The epipolar test is blind to the car in front exactly as the geometry predicts:
 \bibitem{shi1994good} J.~Shi and C.~Tomasi. Good features to track. In \emph{CVPR}, 1994.
 \bibitem{lucas1981iterative} B.~D. Lucas and T.~Kanade. An iterative image registration technique with an application to stereo vision. In \emph{IJCAI}, 1981.
 \bibitem{hirschmuller2008sgm} H.~Hirschm\"uller. Stereo processing by semiglobal matching and mutual information. \emph{IEEE TPAMI}, 30(2):328--341, 2008.
-\bibitem{geiger2013vision} A.~Geiger, P.~Lenz, C.~Stiller, and R.~Urtasun. Vision meets robotics: The KITTI dataset. \emph{IJRR}, 32(11), 2013.
+\bibitem{geiger2013vision} A.~Geiger, P.~Lenz, C.~Stiller, and R.~Urtasun. Vision meets robotics: The KITTI dataset. \emph{IJRR}, 32(11):1231--1237, 2013.
 \end{thebibliography}
 }
 

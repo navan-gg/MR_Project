@@ -238,6 +238,14 @@ def main():
             print(tr, name, "P/R/F1", np.round(E.prf(pred, gt), 3), f"oof F1 {f1_oof:.3f}",
                   f"vote oof F1 {f1_vote:.3f}", f"{time.time() - t0:.0f}s", flush=True)
         kept[tr] = ({k: Ds[k] for k in SLIM}, preds, info)
+        # per-point test predictions, for scripts/demo.py (not used for any number)
+        np.savez_compressed(
+            os.path.join(OUT, f"learned_test_points_{tr}{SUFFIX}.npz"),
+            seq=Ds["seq"].astype(np.int16), frame=Ds["frame"].astype(np.int16),
+            x=Ds["x"].astype(np.float32), y=Ds["y"].astype(np.float32),
+            **{f"prob_{i}": preds[n][1].astype(np.float16)
+               for i, n in enumerate(["Learned, no geometry", "Learned + geometry"])},
+            **{f"pred_{i}": preds[n][0] for i, n in enumerate(["Learned, no geometry", "Learned + geometry"])})
         del Dt, Ds, Gt, Gs
         gc.collect()
 

@@ -23,7 +23,7 @@ import numpy as np  # noqa: E402
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 import geometry as G  # noqa: E402
 
-OUT = os.path.join(os.path.dirname(__file__), "..", "results")
+OUT = os.environ.get("MR_RESULTS", os.path.join(os.path.dirname(__file__), "..", "results"))
 K = np.array([[721.5, 0, 609.6], [0, 721.5, 172.9], [0, 0, 1.0]])
 W, H = 1242, 375
 FB = 721.5 * 0.54

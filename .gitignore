@@ -1,6 +1,5 @@
 data/
 .venv/
-*.bag
 *.zip
 __pycache__/
 *.aux
@@ -9,3 +8,4 @@ __pycache__/
 papers/
 CLAUDE.md
 AGENTS.md
+results/local_rerun/
