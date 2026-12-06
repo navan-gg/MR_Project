@@ -1,31 +1,26 @@
-\documentclass[10pt,a4paper]{article}
+\documentclass[conference,10pt]{IEEEtran}
 
-\usepackage[margin=0.85in]{geometry}
 \usepackage[T1]{fontenc}
-\usepackage{lmodern}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
 \usepackage{graphicx}
 \usepackage{enumitem}
 \usepackage{xcolor}
-\usepackage{caption}
-\usepackage{subcaption}
-\usepackage[numbers,sort&compress]{natbib}
+\usepackage{cite}
+\usepackage{url}
 \usepackage[hidelinks]{hyperref}
 
 \setlist{itemsep=1pt,topsep=2pt}
-\setlength{\parskip}{2pt}
-\captionsetup{font=small,labelfont=bf}
 \setlength{\emergencystretch}{1.5em}
-\setlength{\tabcolsep}{4.5pt}
-\newcommand{\pending}[1]{\textcolor{red}{#1}}
-
-\title{\vspace{-2.2em}\textbf{Moving Object Detection from Epipolar Violations}\\[3pt]
-\large Mobile Robotics: Final Report}
-\author{Navanshu Gupta (2024102072) \quad\quad Satvik Shrivastava (2024102029)\\ Team Mold Oonk}
-\date{\vspace{-1.2em}}
 
 \begin{document}
+
+\title{Moving Object Detection from Epipolar Violations}
+
+\author{\IEEEauthorblockN{Navanshu Gupta (2024102072) \qquad Satvik Shrivastava (2024102029)}
+\IEEEauthorblockA{Team MoldOonks, Mobile Robotics, Final Report\\
+Code: \url{https://github.com/navan-gg/MR_Project}}}
+
 \maketitle
 
 \begin{abstract}
@@ -34,9 +29,9 @@ A point that moves in the world violates the epipolar constraint of a moving cam
 
 \section{Introduction}
 
-A camera on a moving robot sees two kinds of image motion: motion caused by its own movement through a static world, and motion of objects that move themselves. Telling them apart is the first step of dynamic SLAM, collision warning and tracking. With a calibrated camera the classic test is geometric. If $F_{t,t+\Delta}$ is estimated robustly from the static majority, a static point satisfies $\mathbf{x}_{t+\Delta}^\top F \mathbf{x}_t = 0$ up to noise, measured by the Sampson distance~\cite{hartley2004mvg}
+A camera on a moving robot sees two kinds of image motion: motion caused by its own movement through a static world, and motion of objects that move themselves. Telling them apart is the first step of dynamic SLAM, collision warning and tracking. With a calibrated camera the classic test is geometric. If $F$ between frames $t$ and $t+\Delta$ is estimated robustly from the static majority, a static point with image positions $\mathbf{x}$ and $\mathbf{x}'$ satisfies $\mathbf{x}'^\top F \mathbf{x} = 0$ up to noise, measured by the Sampson distance~\cite{hartley2004mvg}
 \begin{equation}
-d_S = \frac{(\mathbf{x}_{t+\Delta}^\top F \mathbf{x}_t)^2}{(F\mathbf{x}_t)_1^2 + (F\mathbf{x}_t)_2^2 + (F^\top\mathbf{x}_{t+\Delta})_1^2 + (F^\top\mathbf{x}_{t+\Delta})_2^2}\quad[\text{px}^2].
+d_S = \frac{(\mathbf{x}'^\top F \mathbf{x})^2}{(F\mathbf{x})_1^2 + (F\mathbf{x})_2^2 + (F^\top\mathbf{x}')_1^2 + (F^\top\mathbf{x}')_2^2}\ [\text{px}^2].
 \label{eq:sampson}
 \end{equation}
 The test cannot see motion inside the epipolar plane. For a camera that drives forward the epipole is the focus of expansion, and a car ahead of us in our lane moves along the lines through it. If such a point at depth $Z$ moves with speed $v_o$ while the camera moves with $v_c$ (pure forward translation), triangulating it as if it were static gives
@@ -46,51 +41,50 @@ The test cannot see motion inside the epipolar plane. For a camera that drives f
 \end{equation}
 a consistent but wrong depth: no epipolar threshold can flag it, while a measured depth can. This project asks how large the blind spot is on real driving data and how much of it measured depth recovers.
 
-\paragraph{Contributions.} (1) A two-view detector on KITTI tracking with a mover/mismatch split by persistence and grouping, evaluated per point and per speed ratio $v_o/v_c$ of the lead vehicle against LiDAR-based ground truth. (2) A depth-consistency test in inverse depth with a robust stereo noise model, depth persistence and an object vote, which recovers most of the lead vehicle. (3) Measurements of the alternatives: the essential matrix, a learned classifier with and without geometric inputs, CoTracker3 tracks, a flow-vector-bound baseline~\cite{kundu2009moving}, three-view transfer and LiDAR depth, with ablations and failure cases. Thresholds and models are always chosen on sequences 0--9 and reported on 10--20.
+\paragraph{Contributions} (1) A two-view detector on KITTI tracking with a mover/mismatch split by persistence and grouping, evaluated per point and per speed ratio $v_o/v_c$ of the lead vehicle against LiDAR-based ground truth. (2) A depth-consistency test in inverse depth with a robust stereo noise model, depth persistence and an object vote, which recovers most of the lead vehicle. (3) Measurements of the alternatives: the essential matrix, a learned classifier with and without geometric inputs, CoTracker3 tracks, a flow-vector-bound baseline~\cite{kundu2009moving}, three-view transfer and LiDAR depth, with ablations and failure cases. Thresholds and models are always chosen on sequences 0--9 and reported on 10--20.
 
 \section{Related Work}
 
-\paragraph{Two-view geometry and robust estimation.} The fundamental and essential matrices, the Sampson error, the normalised eight-point algorithm, RANSAC and the trifocal tensor are covered by Hartley and Zisserman~\cite{hartley2004mvg}. Nist\'er's five-point solver estimates $E$ when $K$ is known~\cite{nister2004efficient}, and MAGSAC++~\cite{barath2020magsac} is the robust estimator we use for $F$. These methods discard independently moving points; we are interested in them.
+\paragraph{Two-view geometry and robust estimation} The fundamental and essential matrices, the Sampson error, the normalised eight-point algorithm, RANSAC and the trifocal tensor are covered by Hartley and Zisserman~\cite{hartley2004mvg}. Nist\'er's five-point solver estimates $E$ when $K$ is known~\cite{nister2004efficient}, and MAGSAC++~\cite{barath2020magsac} is the robust estimator we use for $F$. These methods discard independently moving points; we are interested in them.
 
-\paragraph{Geometric detection of independent motion.} Kundu et al.~\cite{kundu2009moving} add a flow-vector bound to the epipolar test using odometry and a depth range, and Dey et al.~\cite{dey2012detection} extend the epipolar test over several frames. Like them, we make an online decision per point.
+\paragraph{Geometric detection of independent motion} Kundu et al.~\cite{kundu2009moving} add a flow-vector bound to the epipolar test using odometry and a depth range, and Dey et al.~\cite{dey2012detection} extend the epipolar test over several frames. Like them, we make an online decision per point.
 
-\paragraph{Motion versus measured depth.} Argyros et al.~\cite{argyros1998robust} compare stereo depth with depth from motion; Lenz et al.~\cite{lenz2011sparse} segment sparse scene flow from a car; Fanani et al.~\cite{fanani2018parallel} target parallel-moving objects with CNN depth. Our depth test follows this idea in inverse depth, so that matched speed (infinite apparent depth) and a car pulling away (negative depth) need no special case, and we measure it against Eq.~\eqref{eq:depth}.
+\paragraph{Motion versus measured depth} Argyros et al.~\cite{argyros1998robust} compare stereo depth with depth from motion; Lenz et al.~\cite{lenz2011sparse} segment sparse scene flow from a car; Fanani et al.~\cite{fanani2018parallel} target parallel-moving objects with CNN depth. Our depth test follows this idea in inverse depth, so that matched speed (infinite apparent depth) and a car pulling away (negative depth) need no special case, and we measure it against Eq.~\eqref{eq:depth}.
 
-\paragraph{Learned motion segmentation and tracking.} Learned motion segmentation~\cite{yang2021rigidmask} and dynamic SLAM systems~\cite{bescos2018dynaslam} perform well but are trained end to end and do not separate geometry from priors. We use a small gradient-boosted classifier~\cite{friedman2001greedy,pedregosa2011scikit} on per-point inputs to ask how much the geometric scores add. For tracking we compare KLT~\cite{shi1994good,lucas1981iterative} with the learned point tracker CoTracker3~\cite{karaev2024cotracker3}.
+\paragraph{Learned motion segmentation and tracking} Learned motion segmentation~\cite{yang2021rigidmask} and dynamic SLAM systems~\cite{bescos2018dynaslam} perform well but are trained end to end and do not separate geometry from priors. We use a small gradient-boosted classifier~\cite{friedman2001greedy,pedregosa2011scikit} on per-point inputs to ask how much the geometric scores add. For tracking we compare KLT~\cite{shi1994good,lucas1981iterative} with the learned point tracker CoTracker3~\cite{karaev2024cotracker3}.
 
 \section{Method}
 \label{sec:method}
 
-\paragraph{Tracking.} Shi--Tomasi corners on an $8\times4$ grid (at most 1500) are tracked with pyramidal Lucas--Kanade ($21\times21$, 3 levels); a track ends when the forward--backward error exceeds 1\,px, and new corners are added every frame. As an alternative we run CoTracker3 (offline model, 24-frame clips every 8 frames, tracks carried across clips) on the same corners and budget.
+\paragraph{Tracking} Shi--Tomasi corners on an $8\times4$ grid (at most 1500) are tracked with pyramidal Lucas--Kanade ($21\times21$, 3 levels); a track ends when the forward--backward error exceeds 1\,px, and new corners are added every frame. As an alternative we run CoTracker3 (offline model, 24-frame clips every 8 frames, tracks carried across clips) on the same corners and budget.
 
-\paragraph{Two-view test.} For every pair $(t,t+\Delta)$, $\Delta\in\{1,2,4\}$, $F$ is estimated with MAGSAC++ (1\,px) and refitted on its inliers with the normalised eight-point algorithm; when the median flow is below 0.5\,px the camera is treated as stationary and a homography transfer error replaces $d_S$. A point is a candidate when $d_S>\tau$. Since $K$ is known we also estimate $E$ with the five-point solver (RANSAC, 1\,px, then an LMedS refit on the inliers; OpenCV~5.1's USAC returned no $E$ on our data) and score $d_S$ under $F_E = K^{-\top}EK^{-1}$.
+\paragraph{Two-view test} For every pair $(t,t+\Delta)$, $\Delta\in\{1,2,4\}$, $F$ is estimated with MAGSAC++ (1\,px) and refitted on its inliers with the normalised eight-point algorithm; when the median flow is below 0.5\,px the camera is treated as stationary and a homography transfer error replaces $d_S$. A point is a candidate when $d_S>\tau$. Since $K$ is known we also estimate $E$ with the five-point solver (RANSAC, 1\,px, then an LMedS refit on the inliers; OpenCV~5.1's USAC returned no $E$ on our data) and score $d_S$ under $F_E = K^{-\top}EK^{-1}$.
 
-\paragraph{Movers versus mismatches.} A wrong track usually jumps once, a moving point keeps violating the constraint. Persistence uses the 40\% quantile of the consecutive residuals over $N$ frames (at least 60\% of the pairs must exceed $\tau$). Candidates are then linked when within 30\,px with flow differing by less than 2\,px, and groups smaller than three tracks are dropped as mismatches.
+\paragraph{Movers versus mismatches} A wrong track usually jumps once, a moving point keeps violating the constraint. Persistence uses the 40\% quantile of the consecutive residuals over $N$ frames (at least 60\% of the pairs must exceed $\tau$). Candidates are then linked when within 30\,px with flow differing by less than 2\,px, and groups smaller than three tracks are dropped as mismatches.
 
-\paragraph{Depth-consistency test.} From $F$ (or $E$) we recover $R$ and the unit translation $\mathbf{t}$ and solve per point for the inverse depth $\rho$ in $\mathbf{x}_{t+\Delta}\simeq K(RK^{-1}\tilde{\mathbf{x}}_t + \rho\,\mathbf{t})$, which is linear in $\rho$, finite at infinity and negative behind the camera. The metric scale $s$ is the median of $\rho_i Z^s_i$ over static inliers with stereo depth $Z^s_i<40$\,m (SGBM~\cite{hirschmuller2008sgm}), and a point is flagged when
+\paragraph{Depth-consistency test} From $F$ (or $E$) we recover $R$ and the unit translation $\mathbf{t}$ and solve per point for the inverse depth $\rho$ in $\mathbf{x}'\simeq K(RK^{-1}\tilde{\mathbf{x}} + \rho\,\mathbf{t})$, which is linear in $\rho$, finite at infinity and negative behind the camera. The metric scale $s$ is the median of $\rho_i Z^s_i$ over static inliers with stereo depth $Z^s_i<40$\,m (SGBM~\cite{hirschmuller2008sgm}), and a point is flagged when
 \begin{equation}
-|z_i| = \frac{|\rho_i/s - 1/Z^s_i|}{\sqrt{(\sigma_{\rho,i}/s)^2 + \sigma_{d,i}^2}} > \kappa,\qquad \sigma_{d,i}=\frac{\sqrt{0.5^2+\delta_i^2}}{fb},
+|z_i| = \frac{|\rho_i/s - 1/Z^s_i|}{\sqrt{(\sigma_{\rho,i}/s)^2 + \sigma_{d,i}^2}} > \kappa,\quad \sigma_{d,i}=\frac{\sqrt{0.5^2+\delta_i^2}}{fb},
 \label{eq:z}
 \end{equation}
 with $\sigma_{\rho,i}$ from the least-squares fit for 0.5\,px tracking noise and $\delta_i$ the spread of SGBM disparities in a $5\times5$ window (points with fewer than 20 valid disparities get no depth). We use $\Delta=4$, take the 40\% quantile of $|z_i|$ over frames $t-3..t$ (depth persistence), and finally an object vote: points linked by image distance, flow and stereo inverse depth form segments, and a segment with at least half of its points flagged is flagged whole. The \emph{full pipeline} flags a point when persistence + grouping or the depth test fires, followed by the vote.
 
-\paragraph{Learned classifier.} A histogram gradient-boosted tree classifier~\cite{friedman2001greedy,pedregosa2011scikit} (300 iterations, 63 leaves, at least 200 samples per leaf) predicts moving versus static per point from frames $t-4..t+4$ of its track. \emph{Without geometry} it sees image position, flow over the window, stereo inverse depth and its spread, ego speed, track age, and the same quantities relative to the median of the 8 nearest image neighbours (31 inputs). \emph{With geometry} it also sees the Sampson distances over gaps and frames, the depth scores of Eq.~\eqref{eq:z}, the frame-level fit of $F$ and their neighbourhood context (56 inputs). It is trained on sequences 0--9; the decision threshold maximises F1 of 5-fold out-of-fold predictions split by sequence.
+\paragraph{Learned classifier} A histogram gradient-boosted tree classifier~\cite{friedman2001greedy,pedregosa2011scikit} (300 iterations, 63 leaves, at least 200 samples per leaf) predicts moving versus static per point from frames $t-4..t+4$ of its track. \emph{Without geometry} it sees image position, flow over the window, stereo inverse depth and its spread, ego speed, track age, and the same quantities relative to the median of the 8 nearest image neighbours (31 inputs). \emph{With geometry} it also sees the Sampson distances over gaps and frames, the depth scores of Eq.~\eqref{eq:z}, the frame-level fit of $F$ and their neighbourhood context (56 inputs). It is trained on sequences 0--9; the decision threshold maximises F1 of 5-fold out-of-fold predictions split by sequence.
 
 \section{Experimental Setup}
 \label{sec:setup}
 
-\paragraph{Data and ground truth.} We use the 21 training sequences of KITTI tracking~\cite{geiger2013vision} (8008 frames). Each labelled object is placed in the world with the OXTS poses and its speed is a line fit over $\pm3$ frames; the speed histogram (Appendix, Table~\ref{tab:speeds}) separates static ($<0.5$\,m/s) from moving ($>0.75$\,m/s) objects, and the band in between is ignored. Every LiDAR point is projected into the left colour image and labelled moving, ambiguous or static by the 3D boxes; a tracked point is moving when at least half of the LiDAR points within 5\,px are moving, static when none is moving or ambiguous, and ignored otherwise. Where the LiDAR does not reach (the top third of the image), points inside a moving box are ignored and all others are static. A static point is a \emph{mismatch} when its Sampson distance under the OXTS-based $F$ exceeds 4\,px$^2$, only in frames where that $F$ fits the static scene (median below 0.05\,px$^2$, 75\% of test points). The mid-term labels used SGBM depth, which our depth test also uses; Appendix Table~\ref{tab:stereo} shows that they flattered the depth test (best geometric F1 0.661 vs.\ 0.605), so all main numbers use the LiDAR labels.
+\paragraph{Data and ground truth} We use the 21 training sequences of KITTI tracking~\cite{geiger2013vision} (8008 frames). Each labelled object is placed in the world with the OXTS poses and its speed is a line fit over $\pm3$ frames; the speed histogram (Appendix, Table~\ref{tab:speeds}) separates static ($<0.5$\,m/s) from moving ($>0.75$\,m/s) objects, and the band in between is ignored. Every LiDAR point is projected into the left colour image and labelled moving, ambiguous or static by the 3D boxes; a tracked point is moving when at least half of the LiDAR points within 5\,px are moving, static when none is moving or ambiguous, and ignored otherwise. Where the LiDAR does not reach (the top third of the image), points inside a moving box are ignored and all others are static. A static point is a \emph{mismatch} when its Sampson distance under the OXTS-based $F$ exceeds 4\,px$^2$, only in frames where that $F$ fits the static scene (median below 0.05\,px$^2$, 75\% of test points). The mid-term labels used SGBM depth, which our depth test also uses; Appendix Table~\ref{tab:stereo} shows that they flattered the depth test (best geometric F1 0.661 vs.\ 0.605), so all main numbers use the LiDAR labels.
 
-\paragraph{Lead vehicle.} A moving car, van or truck within 2\,m laterally, 0--40\,m ahead and heading within $20^\circ$ of the camera axis; its speed ratio $v_o/v_c$ uses its velocity along the ego direction of travel (ego speed above 1\,m/s).
+\paragraph{Lead vehicle} A moving car, van or truck within 2\,m laterally, 0--40\,m ahead and heading within $20^\circ$ of the camera axis; its speed ratio $v_o/v_c$ uses its velocity along the ego direction of travel (ego speed above 1\,m/s).
 
-\paragraph{Protocol.} All methods are scored on the same points: tracks that survive five frames, without ignored points; 2.62\,M points on the tuning sequences 0--9 and 3.31\,M on the test sequences 10--20 (5.9\% moving, 52\,k on lead vehicles). $\tau$ and $\kappa$ are chosen for the best F1 on 0--9. We report point precision, recall, F1, AP over $\tau$ (over the classifier score for learned models), the fraction of mismatches flagged, and for the lead vehicle the point recall and the fraction of lead object-frames with at least 25\% of their points flagged. All results were reproduced exactly (every number identical) on a second machine.
+\paragraph{Protocol} All methods are scored on the same points: tracks that survive five frames, without ignored points; 2.62\,M points on the tuning sequences 0--9 and 3.31\,M on the test sequences 10--20 (5.9\% moving, 52\,k on lead vehicles). $\tau$ and $\kappa$ are chosen for the best F1 on 0--9. We report point precision, recall, F1, AP over $\tau$ (over the classifier score for learned models), the fraction of mismatches flagged, and for the lead vehicle the point recall and the fraction of lead object-frames with at least 25\% of their points flagged. All results were reproduced exactly (every number identical) on a second machine.
 
 \section{Results}
 \label{sec:results}
 
-\begin{table}[t]
+\begin{table*}[t]
 \centering
-\small
 \caption{Test sequences 10--20, LiDAR labels, KLT tracks unless stated; $\tau$, $\kappa$ and classifier thresholds chosen on 0--9. Mism.: fraction of labelled mismatches flagged (lower is better). Static: fraction of static points flagged.}
 \label{tab:main}
 \begin{tabular}{lccccccc}
@@ -118,15 +112,15 @@ Method & $\tau$ / $\kappa$ & P & R & F1 & AP & Mism. & Static \\
 (q) Learned + geometry, CoTracker3 tracks & -- & 0.826 & 0.675 & 0.743 & 0.831 & 0.37 & 0.7\% \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}
 
-\begin{figure}[t]
+\begin{figure*}[t]
 \centering
-\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth]{results/lidar/pr_curves.pdf}\caption{Precision--recall over $\tau$ (dots: chosen operating points).}\end{subfigure}\hfill
-\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth]{results/lidar/lead_recall.pdf}\caption{Lead-vehicle point recall per speed-ratio bin.}\end{subfigure}
+\begin{minipage}[t]{0.42\textwidth}\centering\includegraphics[width=\linewidth]{results/lidar/pr_curves.pdf}\\[-2pt]{\footnotesize (a) Precision--recall over $\tau$ (dots: chosen operating points).}\end{minipage}\hspace{0.06\textwidth}
+\begin{minipage}[t]{0.42\textwidth}\centering\includegraphics[width=\linewidth]{results/lidar/lead_recall.pdf}\\[-2pt]{\footnotesize (b) Lead-vehicle point recall per speed-ratio bin.}\end{minipage}
 \caption{Geometric methods, KLT, LiDAR labels, test sequences 10--20.}
 \label{fig:pr}
-\end{figure}
+\end{figure*}
 
 \subsection{The epipolar test and the mover/mismatch split}
 
@@ -134,9 +128,8 @@ Table~\ref{tab:main}(a--e) and Fig.~\ref{fig:pr}a. The F1-optimal threshold on t
 
 \subsection{The car in front}
 
-\begin{table}[t]
+\begin{table*}[t]
 \centering
-\small
 \caption{Lead vehicle, test sequences, LiDAR labels: point recall / fraction of lead object-frames detected ($\geq$25\% of points flagged) per speed ratio $v_o/v_c$. Points (object-frames) per bin: 1.6\,k (122), 18.6\,k (605), 10.9\,k (450), 19.9\,k (352).}
 \label{tab:lead}
 \begin{tabular}{lcccc}
@@ -154,73 +147,73 @@ Full pipeline, essential matrix & \textbf{0.42 / 0.33} & \textbf{0.36 / 0.44} & 
 Learned + geometry, no position & 0.61 / 0.75 & 0.88 / 0.90 & 0.89 / 1.00 & 0.92 / 1.00 \\
 \bottomrule
 \end{tabular}
-\end{table}
+\end{table*}
 
 Table~\ref{tab:lead} and Fig.~\ref{fig:pr}b. The epipolar test finds none of the lead vehicle below $v_o/v_c=0.9$ and at most a fifth of its points (30\% of its object-frames) above it, whatever the gap, window or grouping. This is the blind spot predicted by Eq.~\eqref{eq:depth}. The depth test recovers 36--71\% of lead points and detects 90\% of lead vehicles near matched speed. Its pattern follows Eq.~\eqref{eq:depth}: the gap between apparent and true inverse depth is $(v_o/v_c)/Z$, so slow lead vehicles are the hardest, and a stopped one is correctly static. Combined with the epipolar test it gives F1 0.605 (Table~\ref{tab:main}j), and at 5--10\,m/s it raises recall from 0.04 to 0.46. The overall threshold ($\kappa=8$) is more conservative than the depth test alone ($\kappa=6$), which costs lead recall below $v_o/v_c=0.9$. With the essential matrix the tuning set chose $\kappa=6$ for the full pipeline and lead recall matches the depth test alone. The learned model (without image position) finds 61--92\% of lead points and nearly every lead vehicle at $v_o/v_c\geq0.9$; Section~\ref{sec:ablation} shows this rests on its depth inputs. In simulation (Appendix, Fig.~\ref{fig:sim}) the measured inverse-depth ratio follows $1-v_o/v_c$ to within 0.01 and the lead vehicle's Sampson distance stays at the noise level for every ratio.
 
 \subsection{Ablations}
 \label{sec:ablation}
 
-\paragraph{Geometric pipeline.} Table~\ref{tab:main}(e--k) adds one component at a time. The depth test is the largest single gain (F1 0.360 $\to$ 0.575). The robust noise model mainly lowers the static false-alarm rate (2.0\% $\to$ 1.6\%), depth persistence raises recall (0.534 $\to$ 0.595), and the object vote trades a little recall for precision at the same F1. The essential matrix lowers the median static Sampson distance on the test set from 0.0050 to 0.0033\,px$^2$ and raises every geometric row: the two-frame test from 0.327 to 0.367 and the full pipeline from 0.605 to 0.635. The OXTS poses give a worse $F$ than the visual estimate (median static residual 0.0066\,px$^2$, F1 0.279), so we use them only to label mismatches, not as an upper bound.
+\paragraph{Geometric pipeline} Table~\ref{tab:main}(e--k) adds one component at a time. The depth test is the largest single gain (F1 0.360 $\to$ 0.575). The robust noise model mainly lowers the static false-alarm rate (2.0\% $\to$ 1.6\%), depth persistence raises recall (0.534 $\to$ 0.595), and the object vote trades a little recall for precision at the same F1. The essential matrix lowers the median static Sampson distance on the test set from 0.0050 to 0.0033\,px$^2$ and raises every geometric row: the two-frame test from 0.327 to 0.367 and the full pipeline from 0.605 to 0.635. The OXTS poses give a worse $F$ than the visual estimate (median static residual 0.0066\,px$^2$, F1 0.279), so we use them only to label mismatches, not as an upper bound.
 
-\paragraph{Learned classifier.} Geometry is what makes the classifier work: without the geometric inputs it is worse than the geometric pipeline in F1 (0.585 vs.\ 0.605), and with them it reaches 0.784 (Table~\ref{tab:main}l--m). The model without geometry also leans on image position, a KITTI prior: removing $m_x, m_y$ costs it 0.13 F1 (0.585 $\to$ 0.452), but the geometric model only 0.06 (0.784 $\to$ 0.728). We treat the no-position model as the main learned result. Table~\ref{tab:abl} removes one input group at a time from it and varies the number of training sequences. Depth is the one group the model cannot do without: dropping it lowers F1 from 0.728 to 0.455 and lead recall at $v_o/v_c=0.5$--$0.9$ from 0.88 to 0.56, so the learned model finds the car in front for the same reason the geometric pipeline does. Dropping the epipolar scores (F1 0.686), the flow (0.683) or the neighbourhood context (0.623) costs less, so each still carries something the others do not; without context the model becomes more precise (0.81) but finds only half the moving points. With 5 of the 10 tuning sequences F1 is $0.685\pm0.007$. With 2 it is $0.50\pm0.19$: AP stays near 0.64, but the threshold chosen out of fold on two sequences is unreliable (for sequences 2 and 3 it is close to zero and flags 96\% of moving points at precision 0.17).
-
-\paragraph{Stopped car ahead.} A model that had only learned that objects in the middle of the road move would flag a parked car ahead. We found 22 stopped vehicles ahead in the 21 sequences (car, van or truck, $<0.5$\,m/s, $|X|<2$\,m, $Z<40$\,m, $\geq$5 frames; 18 with the ego car moving). On those in the test sequences (4.7\,k points), the learned model without geometry flags 7.9\% of the points with image position and 0.2\% without, which confirms the position prior. Learned + geometry without position flags 3.6\%, above its overall static rate of 1.4\%. Most of these flags fall on one car (sequence 20, frames 766--836, 6\% of its points), which stands ahead of us in the frames with the most false alarms in Section~\ref{sec:failure}; on the other test cases it flags 0--3\%.
+\paragraph{Learned classifier} Geometry is what makes the classifier work: without the geometric inputs it is worse than the geometric pipeline in F1 (0.585 vs.\ 0.605), and with them it reaches 0.784 (Table~\ref{tab:main}l--m). The model without geometry also leans on image position, a KITTI prior: removing $m_x, m_y$ costs it 0.13 F1 (0.585 $\to$ 0.452), but the geometric model only 0.06 (0.784 $\to$ 0.728). We treat the no-position model as the main learned result. Table~\ref{tab:abl} removes one input group at a time from it and varies the number of training sequences. Depth is the one group the model cannot do without: dropping it lowers F1 from 0.728 to 0.455 and lead recall at $v_o/v_c=0.5$--$0.9$ from 0.88 to 0.56, so the learned model finds the car in front for the same reason the geometric pipeline does. Dropping the epipolar scores (F1 0.686), the flow (0.683) or the neighbourhood context (0.623) costs less, so each still carries something the others do not; without context the model becomes more precise (0.81) but finds only half the moving points. With 5 of the 10 tuning sequences F1 is $0.685\pm0.007$. With 2 it is $0.50\pm0.19$: AP stays near 0.64, but the threshold chosen out of fold on two sequences is unreliable (for sequences 2 and 3 it is close to zero and flags 96\% of moving points at precision 0.17).
 
 \begin{table}[t]
 \centering
-\small
-\caption{Ablation of the learned + geometry classifier without image position (KLT, LiDAR labels, test 10--20). Each row drops one input group (including its neighbourhood context); the lower block trains on fewer of the tuning sequences (mean $\pm$ s.d.\ over 3 random draws).}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\caption{Ablation of the learned + geometry classifier without image position (KLT, LiDAR labels, test 10--20). Each row drops one input group (including its neighbourhood context); the lower block trains on fewer of the tuning sequences (mean $\pm$ s.d.\ over 3 random draws). Lead R: lead-vehicle point recall at $v_o/v_c=0.5$--$0.9$.}
 \label{tab:abl}
 \begin{tabular}{lcccccc}
 \toprule
-Inputs & \# inputs & P & R & F1 & AP & Lead R, 0.5--0.9 \\
+Inputs & \# & P & R & F1 & AP & Lead R \\
 \midrule
 All (no position) & 54 & 0.734 & 0.721 & \textbf{0.728} & \textbf{0.786} & \textbf{0.88} \\
 -- epipolar scores & 37 & 0.728 & 0.648 & 0.686 & 0.718 & 0.87 \\
--- depth (scores and stereo) & 41 & 0.626 & 0.357 & 0.455 & 0.521 & 0.56 \\
+-- depth & 41 & 0.626 & 0.357 & 0.455 & 0.521 & 0.56 \\
 -- flow & 32 & 0.744 & 0.631 & 0.683 & 0.753 & 0.79 \\
--- neighbourhood context & 38 & 0.806 & 0.507 & 0.623 & 0.727 & 0.83 \\
+-- neighb.\ context & 38 & 0.806 & 0.507 & 0.623 & 0.727 & 0.83 \\
 \midrule
-Trained on 2 sequences & 54 & & & 0.50 $\pm$ 0.19 & 0.64 $\pm$ 0.02 & \\
-Trained on 5 sequences & 54 & & & 0.685 $\pm$ 0.007 & 0.751 $\pm$ 0.012 & \\
+2 sequences & 54 & & & 0.50$\pm$0.19 & 0.64$\pm$0.02 & \\
+5 sequences & 54 & & & 0.685$\pm$0.007 & 0.751$\pm$0.012 & \\
 \bottomrule
 \end{tabular}
 \end{table}
 
-\paragraph{Trackers.} CoTracker3 gives longer tracks (median 35 vs.\ 14 frames, 1044 vs.\ 1457 points per frame) but less precise ones: the median static Sampson distance is 2.4 times that of KLT (0.0120 vs.\ 0.0050\,px$^2$). Every method that thresholds $d_S$ or $\rho$ suffers: the full pipeline drops from 0.605 to 0.525 and needs $\kappa=16$, and the learned model from 0.784 to 0.743 (Table~\ref{tab:main}p--q). Its longer tracks do not help here because every test, and the classifier, only looks at frames $t-4..t+4$.
+\paragraph{Stopped car ahead} A model that had only learned that objects in the middle of the road move would flag a parked car ahead. We found 22 stopped vehicles ahead in the 21 sequences (car, van or truck, $<0.5$\,m/s, $|X|<2$\,m, $Z<40$\,m, $\geq$5 frames; 18 with the ego car moving). On those in the test sequences (4.7\,k points), the learned model without geometry flags 7.9\% of the points with image position and 0.2\% without, which confirms the position prior. Learned + geometry without position flags 3.6\%, above its overall static rate of 1.4\%. Most of these flags fall on one car (sequence 20, frames 766--836, 6\% of its points), which stands ahead of us in the frames with the most false alarms in Section~\ref{sec:failure}; on the other test cases it flags 0--3\%.
+
+\paragraph{Trackers} CoTracker3 gives longer tracks (median 35 vs.\ 14 frames, 1044 vs.\ 1457 points per frame) but less precise ones: the median static Sampson distance is 2.4 times that of KLT (0.0120 vs.\ 0.0050\,px$^2$). Every method that thresholds $d_S$ or $\rho$ suffers: the full pipeline drops from 0.605 to 0.525 and needs $\kappa=16$, and the learned model from 0.784 to 0.743 (Table~\ref{tab:main}p--q). Its longer tracks do not help here because every test, and the classifier, only looks at frames $t-4..t+4$.
 
 \subsection{Baselines and alternatives that did not help}
 \label{sec:negative}
 
-\paragraph{Flow-vector bound (Kundu et al.).} We reimplemented the flow-vector bound~\cite{kundu2009moving}: with the camera motion from odometry (here OXTS), a static point at depth $Z\in[Z_{\min},\infty)$ can only move along its epipolar line between the projections at $Z=\infty$ and $Z=Z_{\min}$ ($Z_{\min}=2$\,m); the score is the larger of the Sampson distance and the squared distance outside that segment. Without the paper's Bayesian filter, with our persistence and grouping instead, it reaches F1 0.354 (two frames 0.324, gap 4 0.340), no better than our epipolar test with persistence and grouping (0.360), and it finds none of the lead vehicle below $v_o/v_c=0.9$ (Table~\ref{tab:lead}). The reason is geometric: a lead vehicle slower than us appears as a static point farther away, inside the allowed segment; the bound only catches a vehicle that recedes ($v_o>v_c$), which is where its small gain is (0.19 vs.\ 0.13 point recall above 1.1). It also inherits the OXTS pose errors noted above.
+\paragraph{Flow-vector bound (Kundu et al.)} We reimplemented the flow-vector bound~\cite{kundu2009moving}: with the camera motion from odometry (here OXTS), a static point at depth $Z\in[Z_{\min},\infty)$ can only move along its epipolar line between the projections at $Z=\infty$ and $Z=Z_{\min}$ ($Z_{\min}=2$\,m); the score is the larger of the Sampson distance and the squared distance outside that segment. Without the paper's Bayesian filter, with our persistence and grouping instead, it reaches F1 0.354 (two frames 0.324, gap 4 0.340), no better than our epipolar test with persistence and grouping (0.360), and it finds none of the lead vehicle below $v_o/v_c=0.9$ (Table~\ref{tab:lead}). The reason is geometric: a lead vehicle slower than us appears as a static point farther away, inside the allowed segment; the bound only catches a vehicle that recedes ($v_o>v_c$), which is where its small gain is (0.19 vs.\ 0.13 point recall above 1.1). It also inherits the OXTS pose errors noted above.
 
-\paragraph{Three-view transfer.} For frames $(t,t{+}2,t{+}4)$ we estimate the three cameras from the tracks ($E$ between the first two views, triangulation, then PnP with RANSAC and refinement for the third), triangulate every point from the first two views as if static and measure its transfer error into the third. As a detector it is weak (F1 0.155; 0.183 with grouping), and replacing the two-view test by it in the full pipeline lowers F1 to 0.538. Split by driving segment (OXTS: braking or accelerating $|a|>1$\,m/s$^2$, turning above 5$^\circ$/s), the transfer error of slow lead vehicles ($v_o/v_c<0.9$) stays at the level of static points in steady driving (median 0.64\,px, 0.8\% above the static 95\% quantile), and braking segments do not change that (0.71\,px, 1.3\%). The simulation predicted this: within realistic braking the transfer error rises only to about 1.6\,px. Low-parallax points make the static error heavy-tailed (95\% quantile 3.4\,px against a median of 0.54\,px), so the few lead vehicles that do stand out (turning, or $v_o/v_c>0.9$) are not separable from static points by a threshold.
+\paragraph{Three-view transfer} For frames $(t,t{+}2,t{+}4)$ we estimate the three cameras from the tracks ($E$ between the first two views, triangulation, then PnP with RANSAC and refinement for the third), triangulate every point from the first two views as if static and measure its transfer error into the third. As a detector it is weak (F1 0.155; 0.183 with grouping), and replacing the two-view test by it in the full pipeline lowers F1 to 0.538. Split by driving segment (OXTS: braking or accelerating $|a|>1$\,m/s$^2$, turning above 5$^\circ$/s), the transfer error of slow lead vehicles ($v_o/v_c<0.9$) stays at the level of static points in steady driving (median 0.64\,px, 0.8\% above the static 95\% quantile), and braking segments do not change that (0.71\,px, 1.3\%). The simulation predicted this: within realistic braking the transfer error rises only to about 1.6\,px. Low-parallax points make the static error heavy-tailed (95\% quantile 3.4\,px against a median of 0.54\,px), so the few lead vehicles that do stand out (turning, or $v_o/v_c>0.9$) are not separable from static points by a threshold.
 
-\paragraph{LiDAR depth in the depth test.} To see whether SGBM limits the depth test, we replaced it by LiDAR depth (same noise floor, scale re-estimated from LiDAR). Lead recall near matched speed rises (0.68 $\to$ 0.77), but static false alarms rise as well (1.7\% $\to$ 2.6\%) and F1 falls to 0.571. Better depth alone does not fix the depth test; the motion side, the inverse depth from tracks over four frames and its noise model, limits it. Section~\ref{sec:failure} reaches the same conclusion from the false alarms.
+\paragraph{LiDAR depth in the depth test} To see whether SGBM limits the depth test, we replaced it by LiDAR depth (same noise floor, scale re-estimated from LiDAR). Lead recall near matched speed rises (0.68 $\to$ 0.77), but static false alarms rise as well (1.7\% $\to$ 2.6\%) and F1 falls to 0.571. Better depth alone does not fix the depth test; the motion side, the inverse depth from tracks over four frames and its noise model, limits it. Section~\ref{sec:failure} reaches the same conclusion from the false alarms.
 
 \subsection{Failure cases}
 \label{sec:failure}
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=0.92\linewidth]{results/win_rerun/lidar/failure_cases.png}
+\includegraphics[width=\linewidth]{results/win_rerun/lidar/failure_cases.png}
 \caption{Failure cases of the full pipeline (KLT, test sequences). Green: detected moving points; red: false alarms; blue: missed moving points; grey: correctly static. Top: seq.~20, frame 803, ego car creeping at 0.15\,m/s in a queue: 1005 false alarms, 917 of them from the depth test, with ordinary stereo (median SGBM--LiDAR disparity error 0.62\,px). Middle: seq.~20, frame 288, 8\,m/s: a lead car at $v_o/v_c=0.60$ and the cars beside it are missed (159 points), while 66 false alarms sit on dark vegetation. Bottom: seq.~18, frame 334, ego car coming to a stop (0.25\,m/s): 133 moving points missed, none flagged.}
 \label{fig:fail}
 \end{figure}
 
-\paragraph{False alarms.} The full pipeline flags 2.0\% of the 3.12\,M static test points (61.9\,k). 70\% of these are flagged by the depth score alone, 19\% by the persistent epipolar score alone, 3\% by both and 7\% only through the object vote. Stereo is not the main cause: for depth false alarms with LiDAR support, the SGBM disparity error has a median of 0.56\,px, against 0.51\,px for static points that are correctly not flagged, and is above 1\,px for 31\% of them against 23\%. The false-alarm rate grows with ego speed (1.4\%, 2.0\%, 2.6\% and 3.4\% of static points below 1, 1--5, 5--10 and above 10\,m/s), and above 1\,m/s 80--85\% of the false alarms come from the depth score, which points to the inverse depth from motion and its noise model. Near standstill the failure is different. In the worst frame (Fig.~\ref{fig:fail}, top) the ego car creeps at 0.15\,m/s; the $(t,t{+}4)$ pair still gets an $F$ instead of a homography, and the metric baseline estimated from it is 1.68\,m where OXTS gives 0.06\,m, so the depth test flags almost every point although the stereo is ordinary. Frames below 1\,m/s hold 30\% of all false alarms. A smaller group lies on dark vegetation and thin structures (Fig.~\ref{fig:fail}, middle).
+\paragraph{False alarms} The full pipeline flags 2.0\% of the 3.12\,M static test points (61.9\,k). 70\% of these are flagged by the depth score alone, 19\% by the persistent epipolar score alone, 3\% by both and 7\% only through the object vote. Stereo is not the main cause: for depth false alarms with LiDAR support, the SGBM disparity error has a median of 0.56\,px, against 0.51\,px for static points that are correctly not flagged, and is above 1\,px for 31\% of them against 23\%. The false-alarm rate grows with ego speed (1.4\%, 2.0\%, 2.6\% and 3.4\% of static points below 1, 1--5, 5--10 and above 10\,m/s), and above 1\,m/s 80--85\% of the false alarms come from the depth score, which points to the inverse depth from motion and its noise model. Near standstill the failure is different. In the worst frame (Fig.~\ref{fig:fail}, top) the ego car creeps at 0.15\,m/s; the $(t,t{+}4)$ pair still gets an $F$ instead of a homography, and the metric baseline estimated from it is 1.68\,m where OXTS gives 0.06\,m, so the depth test flags almost every point although the stereo is ordinary. Frames below 1\,m/s hold 30\% of all false alarms. A smaller group lies on dark vegetation and thin structures (Fig.~\ref{fig:fail}, middle).
 
-\paragraph{Misses.} Recall falls with distance (LiDAR depth): 0.78 within 10\,m, 0.69 at 10--20\,m, 0.33 at 20--40\,m and 0.25 beyond, since both the parallax of Eq.~\eqref{eq:depth} and the stereo precision shrink with $Z$. 17\% of the missed points have no valid stereo depth, and recall on such points is 0.26 against 0.60 with stereo. A third of the misses (34\%) are on lead vehicles, mostly slow ones (Fig.~\ref{fig:fail}, middle: $v_o/v_c=0.60$ at 8\,m/s, where Eq.~\eqref{eq:depth} predicts an inverse-depth gap of only $0.6/Z$). The switch between $F$ and homography causes misses as well. In Fig.~\ref{fig:fail} (bottom) the ego car comes to a stop: in frames 333--335 the homography test flags two thirds of the cars' points (median 14\,px$^2$), but in frames 336--337, at 0.02--0.04\,m/s, the median flow is again above 0.5\,px, an $F$ is fitted to an essentially stationary camera, and the moving cars fit it (median 0.01\,px$^2$). Persistence needs three of four pairs, so all 133 points are missed.
+\paragraph{Misses} Recall falls with distance (LiDAR depth): 0.78 within 10\,m, 0.69 at 10--20\,m, 0.33 at 20--40\,m and 0.25 beyond, since both the parallax of Eq.~\eqref{eq:depth} and the stereo precision shrink with $Z$. 17\% of the missed points have no valid stereo depth, and recall on such points is 0.26 against 0.60 with stereo. A third of the misses (34\%) are on lead vehicles, mostly slow ones (Fig.~\ref{fig:fail}, middle: $v_o/v_c=0.60$ at 8\,m/s, where Eq.~\eqref{eq:depth} predicts an inverse-depth gap of only $0.6/Z$). The switch between $F$ and homography causes misses as well. In Fig.~\ref{fig:fail} (bottom) the ego car comes to a stop: in frames 333--335 the homography test flags two thirds of the cars' points (median 14\,px$^2$), but in frames 336--337, at 0.02--0.04\,m/s, the median flow is again above 0.5\,px, an $F$ is fitted to an essentially stationary camera, and the moving cars fit it (median 0.01\,px$^2$). Persistence needs three of four pairs, so all 133 points are missed.
 
 \section{Conclusion}
 
 The epipolar test is blind to the car in front exactly as the geometry predicts: on KITTI it finds no lead vehicle slower than 0.9 times our speed. Comparing inverse depth from motion with measured depth recovers most of it, and the full geometric pipeline nearly doubles F1 over the epipolar test (0.327 $\to$ 0.605, 0.635 with the essential matrix). A learned classifier gains most when it is given these geometric scores, and without image position it still reaches F1 0.728. The flow-vector bound, three-view transfer and LiDAR depth did not help, for reasons we could measure: the first two share the epipolar test's blind set, and the depth test is limited by motion-side noise rather than by stereo.
 
 \section*{Limitations and Future Work}
-\addcontentsline{toc}{section}{Limitations and Future Work}
 
-\paragraph{Limitations.}
+\paragraph{Limitations}
 \begin{itemize}[leftmargin=*]
   \item \textbf{Noise model.} The chosen $\kappa$ (6--8) is far above the $\approx3$ a correct Gaussian model would need, and the failure analysis shows the inverse depth from motion is the less reliable side, especially at very low ego speed.
   \item \textbf{Majority assumption.} $F$ and $E$ are fitted to the majority. If a moving object fills most of the image, the background would be flagged instead. We did not measure how often this happens on KITTI.
@@ -229,52 +222,52 @@ The epipolar test is blind to the car in front exactly as the geometry predicts:
   \item \textbf{Essential matrix.} $E$ was estimated with RANSAC and an LMedS refit, not MAGSAC++ as for $F$, because OpenCV~5.1's USAC returned no $E$ on our data. The learned model was not retrained on the $E$-based scores.
 \end{itemize}
 
-\paragraph{Future work.}
+\paragraph{Future work}
 \begin{itemize}[leftmargin=*]
   \item A noise model for the inverse depth from motion, the main source of false alarms while driving, and a model switch at standstill based on odometry or GRIC~\cite{torr1997gric} instead of the median flow, with no depth test below a minimum translation.
   \item Use the long CoTracker3 tracks: summaries over the last 8--32 frames as classifier inputs, and CoTracker3 tracks refined with KLT at full resolution. On 60 frames of sequence~5 this refinement lowered the median static Sampson distance from 0.043 to 0.018\,px$^2$ but kept 37\% fewer points; we have not evaluated it end to end.
   \item Retrain the learned model on the $E$-based geometric scores, and on more than ten sequences: going from 5 to 10 training sequences still raised F1 by 0.04.
 \end{itemize}
 
-{\footnotesize
 \begin{thebibliography}{99}
-\setlength{\itemsep}{0pt}
+\footnotesize
 
-\bibitem{hartley2004mvg} R.~Hartley and A.~Zisserman. \emph{Multiple View Geometry in Computer Vision}, 2nd ed. Cambridge University Press, 2004.
-\bibitem{nister2004efficient} D.~Nist\'er. An efficient solution to the five-point relative pose problem. \emph{IEEE TPAMI}, 26(6):756--770, 2004.
-\bibitem{torr1997gric} P.~H.~S. Torr. An assessment of information criteria for motion model selection. In \emph{CVPR}, pages 47--52, 1997.
-\bibitem{barath2020magsac} D.~Barath, J.~Noskova, M.~Ivashechkin, and J.~Matas. MAGSAC++, a fast, reliable and accurate robust estimator. In \emph{CVPR}, 2020.
-\bibitem{kundu2009moving} A.~Kundu, K.~M. Krishna, and J.~Sivaswamy. Moving object detection by multi-view geometric techniques from a single camera mounted robot. In \emph{IEEE/RSJ IROS}, pages 4306--4312, 2009.
-\bibitem{dey2012detection} S.~Dey, V.~Reilly, I.~Saleemi, and M.~Shah. Detection of independently moving objects in non-planar scenes via multi-frame monocular epipolar constraint. In \emph{ECCV}, LNCS 7576, pages 860--873, 2012.
-\bibitem{argyros1998robust} A.~A. Argyros, P.~E. Trahanias, and S.~C. Orphanoudakis. Robust regression for the detection of independent 3D motion by a binocular observer. \emph{Real-Time Imaging}, 4(2):125--141, 1998.
-\bibitem{lenz2011sparse} P.~Lenz, J.~Ziegler, A.~Geiger, and M.~Roser. Sparse scene flow segmentation for moving object detection in urban environments. In \emph{IEEE IV}, 2011.
-\bibitem{fanani2018parallel} N.~Fanani, M.~Ochs, and R.~Mester. Detecting parallel-moving objects in the monocular case employing CNN depth maps. In \emph{ECCV Workshops}, pages 281--297, 2018.
-\bibitem{bescos2018dynaslam} B.~Bescos, J.~M. F\'acil, J.~Civera, and J.~Neira. DynaSLAM: Tracking, mapping, and inpainting in dynamic scenes. \emph{IEEE RA-L}, 3(4):4076--4083, 2018.
-\bibitem{yang2021rigidmask} G.~Yang and D.~Ramanan. Learning to segment rigid motions from two frames. In \emph{CVPR}, 2021.
-\bibitem{friedman2001greedy} J.~H. Friedman. Greedy function approximation: A gradient boosting machine. \emph{Annals of Statistics}, 29(5):1189--1232, 2001.
-\bibitem{pedregosa2011scikit} F.~Pedregosa et al. Scikit-learn: Machine learning in Python. \emph{JMLR}, 12:2825--2830, 2011.
-\bibitem{karaev2024cotracker3} N.~Karaev, I.~Makarov, J.~Wang, N.~Neverova, A.~Vedaldi, and C.~Rupprecht. CoTracker3: Simpler and better point tracking by pseudo-labelling real videos. arXiv:2410.11831, 2024.
-\bibitem{shi1994good} J.~Shi and C.~Tomasi. Good features to track. In \emph{CVPR}, 1994.
-\bibitem{lucas1981iterative} B.~D. Lucas and T.~Kanade. An iterative image registration technique with an application to stereo vision. In \emph{IJCAI}, 1981.
-\bibitem{hirschmuller2008sgm} H.~Hirschm\"uller. Stereo processing by semiglobal matching and mutual information. \emph{IEEE TPAMI}, 30(2):328--341, 2008.
-\bibitem{geiger2013vision} A.~Geiger, P.~Lenz, C.~Stiller, and R.~Urtasun. Vision meets robotics: The KITTI dataset. \emph{IJRR}, 32(11):1231--1237, 2013.
+\bibitem{hartley2004mvg} R.~Hartley and A.~Zisserman, \emph{Multiple View Geometry in Computer Vision}, 2nd~ed.\ Cambridge, U.K.: Cambridge Univ.\ Press, 2004.
+\bibitem{nister2004efficient} D.~Nist\'er, ``An efficient solution to the five-point relative pose problem,'' \emph{IEEE Trans.\ Pattern Anal.\ Mach.\ Intell.}, vol.~26, no.~6, pp.~756--770, 2004.
+\bibitem{torr1997gric} P.~H.~S. Torr, ``An assessment of information criteria for motion model selection,'' in \emph{Proc.\ IEEE CVPR}, 1997, pp.~47--52.
+\bibitem{barath2020magsac} D.~Barath, J.~Noskova, M.~Ivashechkin, and J.~Matas, ``MAGSAC++, a fast, reliable and accurate robust estimator,'' in \emph{Proc.\ IEEE/CVF CVPR}, 2020.
+\bibitem{kundu2009moving} A.~Kundu, K.~M. Krishna, and J.~Sivaswamy, ``Moving object detection by multi-view geometric techniques from a single camera mounted robot,'' in \emph{Proc.\ IEEE/RSJ IROS}, 2009, pp.~4306--4312.
+\bibitem{dey2012detection} S.~Dey, V.~Reilly, I.~Saleemi, and M.~Shah, ``Detection of independently moving objects in non-planar scenes via multi-frame monocular epipolar constraint,'' in \emph{Proc.\ ECCV}, 2012, pp.~860--873.
+\bibitem{argyros1998robust} A.~A. Argyros, P.~E. Trahanias, and S.~C. Orphanoudakis, ``Robust regression for the detection of independent 3D motion by a binocular observer,'' \emph{Real-Time Imaging}, vol.~4, no.~2, pp.~125--141, 1998.
+\bibitem{lenz2011sparse} P.~Lenz, J.~Ziegler, A.~Geiger, and M.~Roser, ``Sparse scene flow segmentation for moving object detection in urban environments,'' in \emph{Proc.\ IEEE Intell.\ Veh.\ Symp.}, 2011.
+\bibitem{fanani2018parallel} N.~Fanani, M.~Ochs, and R.~Mester, ``Detecting parallel-moving objects in the monocular case employing CNN depth maps,'' in \emph{Proc.\ ECCV Workshops}, 2018, pp.~281--297.
+\bibitem{bescos2018dynaslam} B.~Bescos, J.~M. F\'acil, J.~Civera, and J.~Neira, ``DynaSLAM: Tracking, mapping, and inpainting in dynamic scenes,'' \emph{IEEE Robot.\ Autom.\ Lett.}, vol.~3, no.~4, pp.~4076--4083, 2018.
+\bibitem{yang2021rigidmask} G.~Yang and D.~Ramanan, ``Learning to segment rigid motions from two frames,'' in \emph{Proc.\ IEEE/CVF CVPR}, 2021.
+\bibitem{friedman2001greedy} J.~H. Friedman, ``Greedy function approximation: A gradient boosting machine,'' \emph{Ann.\ Statist.}, vol.~29, no.~5, pp.~1189--1232, 2001.
+\bibitem{pedregosa2011scikit} F.~Pedregosa \emph{et al.}, ``Scikit-learn: Machine learning in Python,'' \emph{J.\ Mach.\ Learn.\ Res.}, vol.~12, pp.~2825--2830, 2011.
+\bibitem{karaev2024cotracker3} N.~Karaev, I.~Makarov, J.~Wang, N.~Neverova, A.~Vedaldi, and C.~Rupprecht, ``CoTracker3: Simpler and better point tracking by pseudo-labelling real videos,'' arXiv:2410.11831, 2024.
+\bibitem{shi1994good} J.~Shi and C.~Tomasi, ``Good features to track,'' in \emph{Proc.\ IEEE CVPR}, 1994.
+\bibitem{lucas1981iterative} B.~D. Lucas and T.~Kanade, ``An iterative image registration technique with an application to stereo vision,'' in \emph{Proc.\ IJCAI}, 1981.
+\bibitem{hirschmuller2008sgm} H.~Hirschm\"uller, ``Stereo processing by semiglobal matching and mutual information,'' \emph{IEEE Trans.\ Pattern Anal.\ Mach.\ Intell.}, vol.~30, no.~2, pp.~328--341, 2008.
+\bibitem{geiger2013vision} A.~Geiger, P.~Lenz, C.~Stiller, and R.~Urtasun, ``Vision meets robotics: The KITTI dataset,'' \emph{Int.\ J.\ Robot.\ Res.}, vol.~32, no.~11, pp.~1231--1237, 2013.
 \end{thebibliography}
-}
 
 \clearpage
-\appendix
-\section*{Appendix}
+\appendices
 \setcounter{table}{0}\renewcommand{\thetable}{A\arabic{table}}
 \setcounter{figure}{0}\renewcommand{\thefigure}{A\arabic{figure}}
 
+\section{Additional Results}
+
 \begin{table}[h]
 \centering
-\small
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
 \caption{Speed of labelled objects (object-frames) over all 21 sequences, world frame via OXTS, line fit over $\pm3$ frames. Used to choose the static ($<0.5$\,m/s) and moving ($>0.75$\,m/s) thresholds.}
 \label{tab:speeds}
 \begin{tabular}{lrrrrrrr}
 \toprule
-m/s & 0--0.25 & 0.25--0.5 & 0.5--0.75 & 0.75--1 & 1--2 & 2--5 & $>5$ \\
+m/s & 0--.25 & .25--.5 & .5--.75 & .75--1 & 1--2 & 2--5 & $>5$ \\
 \midrule
 Car & 11158 & 3258 & 685 & 290 & 1507 & 3088 & 7289 \\
 Van & 1192 & 316 & 66 & 44 & 442 & 318 & 921 \\
@@ -287,24 +280,25 @@ Cyclist & 402 & 51 & 16 & 9 & 114 & 1010 & 336 \\
 
 \begin{table}[h]
 \centering
-\small
+\footnotesize
+\setlength{\tabcolsep}{2.5pt}
 \caption{Precision / recall by ego speed (OXTS), test sequences, LiDAR labels, KLT. Moving points per bin: 42.0\,k, 66.0\,k, 62.1\,k, 25.7\,k.}
 \label{tab:speedbins}
 \begin{tabular}{lcccc}
 \toprule
-Method & $<1$\,m/s (stationary) & 1--5\,m/s & 5--10\,m/s & $>10$\,m/s \\
+Method & $<1$\,m/s & 1--5\,m/s & 5--10\,m/s & $>10$\,m/s \\
 \midrule
 Epipolar $(t,t{+}1)$ & 0.66 / 0.73 & 0.50 / 0.13 & 0.35 / 0.04 & 0.45 / 0.11 \\
-Persistence + grouping & 0.69 / 0.70 & 0.56 / 0.16 & 0.47 / 0.07 & 0.55 / 0.20 \\
+Pers.\ + grouping & 0.69 / 0.70 & 0.56 / 0.16 & 0.47 / 0.07 & 0.55 / 0.20 \\
 Full pipeline & 0.64 / 0.78 & 0.67 / 0.60 & 0.67 / 0.46 & 0.54 / 0.42 \\
-Full pipeline, essential matrix & 0.69 / 0.79 & 0.64 / 0.66 & 0.64 / 0.54 & 0.57 / 0.49 \\
+Full pipeline, $E$ & 0.69 / 0.79 & 0.64 / 0.66 & 0.64 / 0.54 & 0.57 / 0.49 \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \begin{table}[h]
 \centering
-\small
+\footnotesize
 \caption{Stereo (SGBM-based, mid-term) labels against LiDAR labels: F1 on the test sequences, KLT. The stereo labels share SGBM errors with the depth test and favour it.}
 \label{tab:stereo}
 \begin{tabular}{lcc}
@@ -322,12 +316,15 @@ Learned + geometry, no position & 0.777 & 0.728 \\
 
 \begin{figure}[h]
 \centering
-\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth]{results/synthetic_depth.pdf}\caption{Apparent over true inverse depth of the lead vehicle (left) and its Sampson distance (right) against $v_o/v_c$.}\end{subfigure}\hfill
-\begin{subfigure}{0.49\linewidth}\centering\includegraphics[width=\linewidth]{results/synthetic_trifocal.pdf}\caption{Three-view transfer error of lead points against relative acceleration; minimal at constant velocity.}\end{subfigure}
+\includegraphics[width=\linewidth]{results/synthetic_depth.pdf}\\[-2pt]
+{\footnotesize (a) Apparent over true inverse depth of the lead vehicle (left) and its Sampson distance (right) against $v_o/v_c$.}\\[4pt]
+\includegraphics[width=0.8\linewidth]{results/synthetic_trifocal.pdf}\\[-2pt]
+{\footnotesize (b) Three-view transfer error of lead points against relative acceleration; minimal at constant velocity.}
 \caption{Simulation with KITTI intrinsics, $v_c=10$\,m/s, lead vehicle at 15\,m, 0.5\,px noise, MAGSAC++ $F$.}
 \label{fig:sim}
 \end{figure}
 
-\noindent\textbf{Code.} The attached ZIP holds \texttt{src/} (loading, tracking, geometry, labels) and \texttt{scripts/}; \texttt{evaluate.py} produces every geometric number, \texttt{learned.py} and \texttt{learned\_study.py} the learned ones, \texttt{failure\_cases.py} Section~\ref{sec:failure}; \texttt{README.md} lists the commands.
+\section{Code}
+The code is at \url{https://github.com/navan-gg/MR_Project} and in the attached ZIP: \texttt{src/} (loading, tracking, geometry, labels) and \texttt{scripts/}. \texttt{evaluate.py} produces every geometric number, \texttt{learned.py} and \texttt{learned\_study.py} the learned ones, \texttt{failure\_cases.py} Section~\ref{sec:failure}; \texttt{README.md} lists the commands and the numbers to check against.
 
 \end{document}
